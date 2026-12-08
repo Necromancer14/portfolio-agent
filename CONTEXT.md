@@ -3,7 +3,7 @@
 Project state for Portfolio Agent. Spec: docs/BUILD_PLAN.md. Update at the end of each module.
 
 ## Status
-- Module 0 in progress. Steps 1-5 done.
+- Module 0 in progress. Steps 1-6 done.
 
 ## Decisions
 - Branch is `main` (already renamed).
@@ -25,6 +25,8 @@ Layout follows "Repository layout" in docs/BUILD_PLAN.md (Architecture). Folders
 Filled in at the end of Module 0 (test, lint, typecheck, run, make index, make eval).
 
 ## Open items
+- **Unexplained vitest failure (Module 0 step 6):** once, running the full frontend suite right after the T0.8 leak check, both test files failed with "no tests"; the error was not captured and two later runs passed. If it happens again, capture the full error output.
+- **Step 8:** add `CORSMiddleware` with new setting `ALLOWED_ORIGINS` (comma-separated, default `http://localhost:3000`). T9.8 stays in Module 9.
 - **Module 11 (Neon):** `Budget.charge()` has a race on the first insert of a new UTC day: two processes can both insert the day row and one fails on the primary key. Left as is for Module 0. Add a retry or an upsert when moving to Neon Postgres.
 - **Labelled eval data, due before Module 10.** Maaz to supply, in this order:
   1. 25 factual questions with expected answers

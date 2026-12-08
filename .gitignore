@@ -9,3 +9,5 @@ node_modules/
 *.egg-info/
 .claude/settings.local.json
 *.db
+next-env.d.ts
+*.tsbuildinfo
