@@ -3,7 +3,7 @@
 Project state for Portfolio Agent. Spec: docs/BUILD_PLAN.md. Update at the end of each module.
 
 ## Status
-- Module 0 in progress. Steps 1-6 done.
+- Module 0 in progress. Steps 1-7 done.
 
 ## Decisions
 - Branch is `main` (already renamed).
