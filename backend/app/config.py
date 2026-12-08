@@ -33,3 +33,16 @@ def load_settings() -> Settings:
         raise RuntimeError(
             "Invalid or missing environment variables: " + ", ".join(names)
         ) from None
+
+
+class CorsSettings(BaseSettings):
+    """CORS settings. Separate from Settings: the middleware is built before startup
+    validation runs, and this has no required keys."""
+
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    allowed_origins: str = "http://localhost:3000"  # comma-separated
+
+    @property
+    def origins(self) -> list[str]:
+        return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]

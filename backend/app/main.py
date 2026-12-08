@@ -4,8 +4,9 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
-from app.config import load_settings
+from app.config import CorsSettings, load_settings
 
 
 def get_version() -> str:
@@ -32,9 +33,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     yield
 
 
-app = FastAPI(title="Portfolio Agent", lifespan=lifespan)
+def create_app() -> FastAPI:
+    application = FastAPI(title="Portfolio Agent", lifespan=lifespan)
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=CorsSettings().origins,
+        allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type"],
+    )
+
+    @application.get("/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok", "version": get_version()}
+
+    return application
 
 
-@app.get("/health")
-def health() -> dict[str, str]:
-    return {"status": "ok", "version": get_version()}
+app = create_app()
