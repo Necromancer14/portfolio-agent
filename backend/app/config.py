@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     daily_token_budget: int = Field(gt=0)
 
     # Defaults.
+    database_url: str = "sqlite:///./portfolio_agent.db"
     rate_limit_per_min: int = 60
     max_tool_calls: int = 3
     max_chunks: int = 4
