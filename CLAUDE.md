@@ -16,4 +16,9 @@ Order of work: 0, 1, 2, 3, 8 (steps 1-3, 5-7), 9, 4, 5, 6, 7, 8b (step 4), 10, 1
 - End of module: update CONTEXT.md (decisions, file map, commands), then stop.
 
 ## Commands
-(fill in after Module 0: test, lint, typecheck, run, make index, make eval)
+Details in CONTEXT.md. Backend from `backend/` with `.venv/Scripts/python.exe -m ...`; frontend from `frontend/`.
+- test: `python -m pytest -m "not eval"` (backend); `npm test` and `npm run test:bundle` (frontend)
+- lint: `python -m ruff check .` (backend); `npm run lint` (frontend)
+- typecheck: `python -m mypy` (backend); `npm run typecheck` (frontend)
+- run: `python -m uvicorn app.main:app --reload` (backend, needs `backend/.env`); `npm run dev` (frontend)
+- make index, make eval: not defined yet (Module 1 step 10)

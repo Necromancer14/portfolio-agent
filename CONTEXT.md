@@ -3,7 +3,17 @@
 Project state for Portfolio Agent. Spec: docs/BUILD_PLAN.md. Update at the end of each module.
 
 ## Status
-- Module 0 in progress. Steps 1-7 done; step 8 CORS code done, deploy (Render, Vercel, T0.7) pending, done by Maaz in dashboards.
+- **Module 0 done** (T0.1 to T0.8 pass; T0.7 checked by Maaz on the deployed UI, which showed backend version `4d5d0ee`). Next module: 1.
+
+## Deployment
+- UI (Vercel): https://portfolio-agent-wheat.vercel.app
+- Backend (Render): https://portfolio-agent-api-dqgh.onrender.com
+- **Render** (Python web service, free tier): root directory `backend`; build `pip install .`; start `uvicorn app.main:app --host 0.0.0.0 --port $PORT`; env `PYTHON_VERSION=3.12.10`; auto-deploy after CI passes; build filter `backend/**`. Free tier sleeps after 15 min idle (first request about a minute) and has no persistent disk, so the local SQLite budget resets on restart (Neon in Module 11).
+- **Vercel** (Hobby): root directory `frontend`, framework Next.js. `NEXT_PUBLIC_API_URL` is inlined at build time, so redeploy after changing it.
+- **Env var names** (names only, values live in the dashboards):
+  - Render: `PYTHON_VERSION`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `DAILY_TOKEN_BUDGET`, `ALLOWED_ORIGINS` (must equal the Vercel origin, no trailing slash). `RENDER_GIT_COMMIT` is set by Render itself. Any other variable Maaz added in the dashboard is not recorded here.
+  - Vercel: `NEXT_PUBLIC_API_URL` (public, the Render URL).
+- New backend keys in later modules (Groq, LangSmith, GitHub, Telegram, Resend, Neon) must be added on Render when their module lands.
 
 ## Decisions
 - Branch is `main` (already renamed).
@@ -23,9 +33,26 @@ Layout follows "Repository layout" in docs/BUILD_PLAN.md (Architecture). Folders
 - `backend/tests/fakes.py` `FakeChatModel`, `FakeReply`.
 - `backend/tests/conftest.py` dummy env, runs tests in an empty temp dir.
 - `backend/.env.example` setting names, no values.
+- `backend/tests/unit/` `test_health.py` (T0.1), `test_config.py` (T0.2), `test_budget.py` (T0.3, T0.4), `test_fake_model.py` (T0.5), `test_cors.py`, `test_version.py`.
+- `frontend/components/Health.tsx` fetches `/health`, shows the version (T0.6 in `frontend/tests/health.test.tsx`).
+- `frontend/tests/bundle.test.ts` builds the UI and scans `.next` for key names and key-shaped strings (T0.8).
+- `frontend/app/` `layout.tsx`, `page.tsx`. `frontend/.env.example` has `NEXT_PUBLIC_API_URL`.
+- `.github/workflows/ci.yml` backend job (ruff, mypy, pytest) and frontend job (npm ci, lint, typecheck, test, test:bundle).
 
 ## Commands
-Filled in at the end of Module 0 (test, lint, typecheck, run, make index, make eval).
+Backend, from `backend/` (venv `backend/.venv`, Python 3.12; first time: `py -3.12 -m venv .venv` then `.venv/Scripts/python.exe -m pip install -e ".[dev]"`):
+- test: `.venv/Scripts/python.exe -m pytest -m "not eval"`
+- lint: `.venv/Scripts/python.exe -m ruff check .`
+- typecheck: `.venv/Scripts/python.exe -m mypy`
+- run: `.venv/Scripts/python.exe -m uvicorn app.main:app --reload` (needs `backend/.env` with the required keys, see `.env.example`)
+
+Frontend, from `frontend/` (first time: `npm ci`):
+- test: `npm test` (fast); `npm run test:bundle` (T0.8, runs `next build`, about 40 s)
+- lint: `npm run lint`
+- typecheck: `npm run typecheck`
+- run: `npm run dev` (copy `.env.example` to `.env.local`)
+
+`make index` and `make eval`: not defined yet. Decide at Module 1 step 10.
 
 ## Open items
 - **Unexplained vitest failure (Module 0 step 6):** once, running the full frontend suite right after the T0.8 leak check, both test files failed with "no tests"; the error was not captured and two later runs passed. If it happens again, capture the full error output.
