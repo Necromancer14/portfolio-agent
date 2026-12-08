@@ -1,7 +1,11 @@
 import os
 import subprocess
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+
+from app.config import load_settings
 
 
 def get_version() -> str:
@@ -22,7 +26,13 @@ def get_version() -> str:
     return result.stdout.strip() or "dev"
 
 
-app = FastAPI(title="Portfolio Agent")
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    app.state.settings = load_settings()  # refuses to start if a required key is missing
+    yield
+
+
+app = FastAPI(title="Portfolio Agent", lifespan=lifespan)
 
 
 @app.get("/health")
