@@ -10,10 +10,14 @@ from app.config import CorsSettings, load_settings
 
 
 def get_version() -> str:
-    """GIT_SHA from env, else local `git rev-parse --short HEAD`, else "dev"."""
+    """GIT_SHA, else RENDER_GIT_COMMIT cut to 7 chars, else `git rev-parse --short HEAD`,
+    else "dev"."""
     sha = os.environ.get("GIT_SHA")
     if sha:
         return sha
+    render_sha = os.environ.get("RENDER_GIT_COMMIT")
+    if render_sha:
+        return render_sha[:7]
     try:
         result = subprocess.run(
             ["git", "rev-parse", "--short", "HEAD"],

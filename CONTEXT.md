@@ -10,6 +10,8 @@ Project state for Portfolio Agent. Spec: docs/BUILD_PLAN.md. Update at the end o
 - Budget: cap is on tokens (in+out); a call that would exceed it raises `BudgetExceeded` and records nothing. Day = UTC date, clock injected. Cost is passed in, no prices in code. `DATABASE_URL` defaults to local SQLite.
 - Fake model reports usage via `AIMessage.usage_metadata`. `bind_tools` and streaming on the fake: add in Module 3.
 - CORS: `create_app()` in `main.py` adds `CORSMiddleware` (GET, POST, Content-Type) from `ALLOWED_ORIGINS` (comma-separated, default `http://localhost:3000`), read by a separate `CorsSettings` so it works before startup validation. T9.8 stays in Module 9.
+- Version in `/health`: `GIT_SHA`, else `RENDER_GIT_COMMIT` cut to 7 chars, else `git rev-parse --short HEAD`, else `dev`.
+- CI actions: checkout@v4 (Node 24 major not verified), setup-python@v6, setup-node@v5.
 - No Makefile in Module 0. Decide at Module 1 step 10 (`make index` / `make eval`).
 
 ## File map
