@@ -1,0 +1,77 @@
+# Specialist agents and routing rules. Validated at startup (app/graph/harness.py); the app
+# refuses to start if this file is invalid. Adding an agent is a config change, not new code.
+#
+# rules: checked in order; the first match routes by rule, with no model call. A rule matches
+#   when the text has at least min_words words (if set) and, for every group in any_of, at least
+#   one of its phrases (whole words, any case, optional plural s). No match: the model router.
+# agents.<name>:
+#   handler: research (Module 2 agent) | stub (fixed "coming soon" text, no model call) |
+#            tools (model + tool loop, capped in the graph)
+#   description: what the agent handles; shown to the model router
+#   model: primary (Gemini; the Groq fallback is set in Module 11)
+#   prompt: prompt file, relative to app/ (not needed by a stub)
+#   tools: at most 4, names only from the plan's module tool tables
+#   limits: max_tool_calls never above MAX_TOOL_CALLS
+#
+# Stubs get their handler, prompt and tools in their own module (jobmatch: 4, github: 5,
+# invoice: 6, contact: 7).
+
+rules:
+  - route: jobmatch
+    min_words: 401 # longer than 400 words
+  - route: jobmatch
+    any_of: [[requirements, responsibilities, qualifications]]
+  - route: github
+    any_of: [[github, repo, repository, repositories]]
+  - route: invoice
+    any_of: [[invoice, zatca, vat], [check, try, sample]]
+  - route: contact
+    any_of: [[meeting, book a call, schedule a call, get in touch, contact him]]
+
+agents:
+  research:
+    handler: research
+    description: Questions about Maaz's experience, roles, projects, skills, education, results and availability.
+    model: primary
+    prompt: prompts/research.md
+    tools: []
+    limits:
+      max_tool_calls: 0
+      max_output_tokens: 2048
+      timeout_s: 30
+  jobmatch:
+    handler: stub
+    description: A job description or a role's requirements, to see how Maaz fits it.
+    model: primary
+    tools: []
+    limits:
+      max_tool_calls: 3
+      max_output_tokens: 600
+      timeout_s: 20
+  github:
+    handler: stub
+    description: Maaz's GitHub repositories, their code and READMEs.
+    model: primary
+    tools: [] # list_repos, get_readme when Module 5 implements them
+    limits:
+      max_tool_calls: 3
+      max_output_tokens: 600
+      timeout_s: 20
+  invoice:
+    handler: stub
+    description: Trying the Invoice Desk demo on a sample invoice.
+    model: primary
+    tools: []
+    limits:
+      max_tool_calls: 3
+      max_output_tokens: 600
+      timeout_s: 20
+  contact:
+    handler: stub
+    description: Booking a meeting or a call with Maaz, or getting in touch with him.
+    model: primary
+    tools: []
+    limits:
+      max_tool_calls: 3
+      max_output_tokens: 600
+      timeout_s: 20
