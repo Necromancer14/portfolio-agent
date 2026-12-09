@@ -9,6 +9,7 @@ dependencies = [
     "sqlalchemy==2.1.10",
     "langchain-core==1.9.2",
     "httpx==0.29.0",
+    "google-genai==3.8.0",
 ]
 
 [project.optional-dependencies]

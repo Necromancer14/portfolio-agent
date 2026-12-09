@@ -45,3 +45,33 @@ class FakeChatModel(BaseChatModel):
             },
         )
         return ChatResult(generations=[ChatGeneration(message=message)])
+
+
+class FakeEmbedder:
+    """Deterministic bag-of-words embeddings: texts sharing words are similar, unrelated
+    texts are near-orthogonal. No network."""
+
+    model_id = "fake-embed"
+    dim = 256
+
+    def __init__(self) -> None:
+        self.document_calls: list[list[str]] = []
+        self.query_calls: list[str] = []
+
+    def _vec(self, text: str) -> list[float]:
+        import hashlib
+        import re
+
+        v = [0.0] * self.dim
+        for word in re.findall(r"[a-z0-9]+", text.lower()):
+            if len(word) > 3:
+                v[int(hashlib.sha256(word.encode()).hexdigest(), 16) % self.dim] += 1.0
+        return v
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        self.document_calls.append(list(texts))
+        return [self._vec(t) for t in texts]
+
+    def embed_query(self, text: str) -> list[float]:
+        self.query_calls.append(text)
+        return self._vec(text)

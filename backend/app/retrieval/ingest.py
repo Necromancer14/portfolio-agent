@@ -1,13 +1,28 @@
-"""Ingest: pull each public source at its pinned commit (no token), plus the local extra.md."""
+"""Ingest and index build.
+
+Pulls each public source at its pinned commit (no token), reads the local extra.md, chunks and
+scrubs the text, embeds each chunk once, and writes one SQLite file (chunks, FTS5, vectors, and
+metadata: source commits, extra.md hash, embedding model and dimension). check_fresh() compares
+that metadata with sources.toml and extra.md by content, never by timestamp.
+
+Run from backend/:  python -m app.retrieval.ingest
+"""
 
 import hashlib
+import json
+import os
 import re
+import sqlite3
 import tomllib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
+
+from app.retrieval import bm25, vectors
+from app.retrieval.blocklist import Blocklist, Removal
+from app.retrieval.chunk import Chunk, chunk_doc, estimate_tokens
 
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
@@ -86,7 +101,7 @@ def fetch_source(client: httpx.Client, source: Source, now: datetime | None = No
 
 def fetch_extra(path: Path, now: datetime | None = None) -> RawDoc:
     """Read the local extra.md; its sha256 stands in for a commit."""
-    raw = path.read_bytes()
+    raw = path.read_bytes().replace(b"\r\n", b"\n")  # same hash on Windows and Linux
     return RawDoc(
         source="extra",
         path="extra.md",
@@ -96,3 +111,137 @@ def fetch_extra(path: Path, now: datetime | None = None) -> RawDoc:
         text=raw.decode("utf-8"),
         view_url="content/extra.md",
     )
+
+
+# ---------------------------------------------------------------- build the index
+
+_REBUILD = "Rebuild the index: python -m app.retrieval.ingest (from backend/), then commit it."
+
+
+@dataclass(frozen=True)
+class BuildReport:
+    chunks: int
+    approx_tokens: int
+    removals_by_term: dict[int, int]  # term number -> sentences or lines removed
+    dropped: int  # chunks dropped whole (term in a heading, section_path, path or url)
+
+
+def _embed_text(chunk: Chunk) -> str:
+    """What gets embedded: the section path gives each chunk its context."""
+    return f"{chunk.section_path}\n\n{chunk.text}"
+
+
+def _sources_meta(source: Source) -> str:
+    return json.dumps({"repo": source.repo, "commit": source.commit, "files": source.files})
+
+
+def build_index(
+    *,
+    sources_file: Path,
+    extra_file: Path,
+    out_path: Path,
+    embedder: vectors.Embedder,
+    blocklist: Blocklist,
+    client: httpx.Client,
+    now: datetime | None = None,
+) -> BuildReport:
+    sources = load_sources(sources_file)
+    docs = [d for s in sources for d in fetch_source(client, s, now=now)]
+    docs.append(fetch_extra(extra_file, now=now))
+
+    removals: list[Removal] = []
+    scrub = blocklist.scrubber(removals)
+    chunks = [c for d in docs for c in chunk_doc(d, scrub=scrub)]
+    result = blocklist.filter(chunks)
+    kept = result.kept
+    if not kept:
+        raise RuntimeError("no chunks to index")
+    vecs = embedder.embed_documents([_embed_text(c) for c in kept])
+
+    tmp = out_path.with_name(out_path.name + ".tmp")
+    tmp.unlink(missing_ok=True)
+    con = sqlite3.connect(tmp)
+    try:
+        bm25.create_tables(con)
+        vectors.create_vector_tables(con)
+        bm25.insert_chunks(con, kept)
+        vectors.insert_vectors(
+            con, embedder.model_id, embedder.dim, {c.id: v for c, v in zip(kept, vecs, strict=True)}
+        )
+        tokens = sum(estimate_tokens(c.text) for c in kept)
+        with con:
+            for s in sources:
+                vectors.set_meta(con, f"source:{s.name}", _sources_meta(s))
+            vectors.set_meta(con, "extra_sha256", docs[-1].commit.removeprefix("sha256:"))
+            vectors.set_meta(con, "chunk_count", str(len(kept)))
+            vectors.set_meta(con, "approx_tokens", str(tokens))
+            vectors.set_meta(con, "token_estimate", "chars/4, approximate")
+    finally:
+        con.close()
+    os.replace(tmp, out_path)
+
+    by_term: dict[int, int] = {}
+    for r in removals:
+        for n in r.terms:
+            by_term[n] = by_term.get(n, 0) + 1
+    return BuildReport(len(kept), tokens, by_term, len(result.dropped))
+
+
+def check_fresh(index_path: Path, sources_file: Path, extra_file: Path) -> list[str]:
+    """Compare the index metadata with sources.toml and extra.md. Empty list means fresh."""
+    if not index_path.exists():
+        return [f"{index_path.name} does not exist. {_REBUILD}"]
+    sources = {s.name: s for s in load_sources(sources_file)}
+    problems: list[str] = []
+    con = sqlite3.connect(index_path)
+    try:
+        for name, source in sources.items():
+            stored = vectors.get_meta(con, f"source:{name}")
+            if stored is None:
+                problems.append(f"source {name!r} is not in the index. {_REBUILD}")
+            elif json.loads(stored) != json.loads(_sources_meta(source)):
+                problems.append(
+                    f"source {name!r} changed (commit or file list) since the index was built. "
+                    + _REBUILD
+                )
+        indexed = {
+            str(k)[len("source:") :]
+            for (k,) in con.execute("select key from meta where key like 'source:%'")
+        }
+        for name in sorted(indexed - sources.keys()):
+            problems.append(f"source {name!r} was removed from sources.toml. {_REBUILD}")
+        current = fetch_extra(extra_file).commit.removeprefix("sha256:")
+        if vectors.get_meta(con, "extra_sha256") != current:
+            problems.append(f"extra.md changed since the index was built. {_REBUILD}")
+    finally:
+        con.close()
+    return problems
+
+
+def main() -> None:
+    from app.config import load_index_settings
+    from app.retrieval.blocklist import load_blocklist
+
+    settings = load_index_settings()
+    content = Path(__file__).resolve().parents[2] / "content"
+    embedder = vectors.GeminiEmbedder(
+        settings.gemini_api_key.get_secret_value(), settings.gemini_embed_model
+    )
+    blocklist = load_blocklist()
+    with httpx.Client(timeout=30) as client:
+        report = build_index(
+            sources_file=content / "sources.toml",
+            extra_file=content / "extra.md",
+            out_path=content / "index.sqlite",
+            embedder=embedder,
+            blocklist=blocklist,
+            client=client,
+        )
+    print(f"indexed {report.chunks} chunks, about {report.approx_tokens} tokens (chars/4)")
+    for n, count in sorted(report.removals_by_term.items()):
+        print(f"blocklist term #{n}: {count} sentences or lines removed")
+    print(f"chunks dropped whole by the blocklist: {report.dropped}")
+
+
+if __name__ == "__main__":
+    main()

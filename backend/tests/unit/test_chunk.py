@@ -116,6 +116,12 @@ def test_short_chunk_is_filled_by_splitting_the_next_block() -> None:
     assert "## Two" in chunks[0].text  # heading moved in with the start of its list
 
 
+def test_a_chunk_of_only_headings_is_not_emitted() -> None:
+    assert chunk_doc(doc("# Extra facts\n\n## Known gaps\n")) == []
+    chunks = chunk_doc(doc("# Extra\n\n## Known gaps\n\nA real fact.\n"))
+    assert len(chunks) == 1 and "A real fact." in chunks[0].text
+
+
 def test_tiny_document_is_one_short_final_chunk() -> None:
     chunks = chunk_doc(doc("# Tiny\n\nJust a line.\n"))
     assert len(chunks) == 1

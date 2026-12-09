@@ -55,3 +55,23 @@ class BlocklistSettings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     blocklist: SecretStr = SecretStr("")  # comma-separated
+
+
+class IndexSettings(BaseSettings):
+    """Settings for building the index. Required only for indexing, never for app startup."""
+
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    gemini_api_key: SecretStr = Field(min_length=1)
+    gemini_embed_model: str = Field(min_length=1)
+
+
+def load_index_settings() -> IndexSettings:
+    """Load indexing settings, or raise RuntimeError naming every missing variable."""
+    try:
+        return IndexSettings()  # type: ignore[call-arg]  # values come from the environment
+    except ValidationError as exc:
+        names = sorted({str(err["loc"][0]).upper() for err in exc.errors() if err["loc"]})
+        raise RuntimeError(
+            "Missing or invalid environment variables for indexing: " + ", ".join(names)
+        ) from None

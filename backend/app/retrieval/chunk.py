@@ -6,14 +6,18 @@ they reach the minimum, long sections are split at block or sentence boundaries 
 50-token overlap. index.html is first converted to the same markdown shape.
 """
 
+from __future__ import annotations
+
 import json
 import re
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from html.parser import HTMLParser
+from typing import TYPE_CHECKING
 
-from app.retrieval.ingest import RawDoc
+if TYPE_CHECKING:  # ingest imports this module, so import it for type checking only
+    from app.retrieval.ingest import RawDoc
 
 MIN_TOKENS = 300
 MAX_TOKENS = 600
@@ -354,7 +358,9 @@ def chunk_markdown(doc: RawDoc, markdown: str) -> list[Chunk]:
     file_slug = _id_slug(doc.path)
 
     def emit(atoms: list[_Atom], prefix: str) -> None:
-        body = next((a for a in atoms if a.kind != "heading"), atoms[0])
+        body = next((a for a in atoms if a.kind != "heading"), None)
+        if body is None:  # headings only: nothing to retrieve
+            return
         n = len(chunks)
         chunks.append(
             Chunk(
