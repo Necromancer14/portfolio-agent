@@ -1,22 +1,30 @@
 """The SSE events of POST /chat (Module 8). The frontend mirrors these in lib/types.ts and a
-test keeps the two in sync through the JSON schema exported here:
-`python -m app.api.events` rewrites frontend/lib/events.schema.json."""
+test keeps the two in sync through the JSON schema exported here. To rewrite
+frontend/lib/events.schema.json: `python -m pytest tests/unit/test_event_schema.py
+--update-event-schema` (or `python -m app.api.events`), from backend/."""
 
 import json
 import sys
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 
-class RouteEvent(BaseModel):
+class _Wire(BaseModel):
+    """Base of everything sent to the browser. Every field is always sent (a null stays null),
+    so the exported schema lists them all as required."""
+
+    model_config = ConfigDict(json_schema_serialization_defaults_required=True)
+
+
+class RouteEvent(_Wire):
     event: Literal["route"] = "route"
     route: str  # an agent name from agents.yaml, or "refuse"
     by: Literal["rule", "model"]
 
 
-class StepEvent(BaseModel):
+class StepEvent(_Wire):
     event: Literal["step"] = "step"
     name: str
     # "review" is a step waiting for a human (amber in the UI; used from Module 7)
@@ -25,23 +33,23 @@ class StepEvent(BaseModel):
     detail: str | None = None
 
 
-class TokenEvent(BaseModel):
+class TokenEvent(_Wire):
     event: Literal["token"] = "token"
     text: str
 
 
-class Citation(BaseModel):
+class Citation(_Wire):
     n: int
     title: str
     url: str
 
 
-class CitationsEvent(BaseModel):
+class CitationsEvent(_Wire):
     event: Literal["citations"] = "citations"
     citations: list[Citation]
 
 
-class FinalEvent(BaseModel):
+class FinalEvent(_Wire):
     event: Literal["final"] = "final"
     status: Literal["answered", "abstained", "refused", "unavailable"]
     tokens: int
@@ -49,7 +57,7 @@ class FinalEvent(BaseModel):
     ms: int
 
 
-class ErrorEvent(BaseModel):
+class ErrorEvent(_Wire):
     event: Literal["error"] = "error"
     code: str
     message: str
@@ -66,7 +74,8 @@ SCHEMA_PATH = Path(__file__).resolve().parents[3] / "frontend" / "lib" / "events
 
 def schema_text() -> str:
     """The schema as committed: stable key order, two-space indent, trailing newline."""
-    return json.dumps(EVENT_ADAPTER.json_schema(), indent=2, sort_keys=True) + "\n"
+    schema = EVENT_ADAPTER.json_schema(mode="serialization")
+    return json.dumps(schema, indent=2, sort_keys=True) + "\n"
 
 
 if __name__ == "__main__":
