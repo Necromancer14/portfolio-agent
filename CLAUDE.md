@@ -14,6 +14,7 @@ Order of work: 0, 1, 2, 3, 8 (steps 1-3, 5-7), 9, 4, 5, 6, 7, 8b (step 4), 10, 1
 - Secrets only in .env (gitignored) and the platform dashboards. Keep .env.example with key names, no values. Never log or trace secrets.
 - Work one step at a time and stop after each step with: what changed, test results, next step.
 - End of module: update CONTEXT.md (decisions, file map, commands), then stop.
+- Read files with the Read/Grep/Glob tools, not cat/ls/grep. Shell commands: one per call, run from backend/, no cd chains or pipes, starting with .venv/Scripts/python.exe -m for pytest, ruff, mypy, pip.
 
 ## Commands
 Details in CONTEXT.md. Backend from `backend/` with `.venv/Scripts/python.exe -m ...`; frontend from `frontend/`.
