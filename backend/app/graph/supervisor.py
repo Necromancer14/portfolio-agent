@@ -2,7 +2,8 @@
 exactly one specialist subgraph per request."""
 
 import re
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import cache
 from typing import Any, Literal
@@ -115,7 +116,9 @@ def make_router(config: AgentsConfig, deps: Deps) -> Callable[[str, History], Ro
             *history_messages(list(history)[-MAX_HISTORY_TURNS:]),
             HumanMessage(question),
         ]
+        call_start = time.perf_counter()
         out = router.invoke(messages)
+        latency_ms = round((time.perf_counter() - call_start) * 1000)
         raw = out.get("raw") if isinstance(out, dict) else None
         usage = raw.usage_metadata if isinstance(raw, AIMessage) else None
         tokens_in = usage["input_tokens"] if usage else 0
@@ -129,7 +132,13 @@ def make_router(config: AgentsConfig, deps: Deps) -> Callable[[str, History], Ro
         if chosen != choice:
             data["fallback_from"] = choice
         model_event = TraceEvent(
-            "model", {"node": "route", "tokens_in": tokens_in, "tokens_out": tokens_out}
+            "model",
+            {
+                "node": "route",
+                "tokens_in": tokens_in,
+                "tokens_out": tokens_out,
+                "latency_ms": latency_ms,
+            },
         )
         return RouteDecision(chosen, "model", [TraceEvent("route", data), model_event])
 
@@ -180,15 +189,9 @@ def build_graph(
     return builder.compile(checkpointer=checkpointer, name=ROOT_RUN_NAME)
 
 
-def run_turn(
-    graph: CompiledStateGraph[Any, Any, Any, Any],
-    session_id: str,
-    question: str,
-    callbacks: list[BaseCallbackHandler] | None = None,
-) -> dict[str, Any]:
-    """One request on the session's thread. Earlier turns come from the checkpoint; per-run
-    fields (tool count, answer, message, trace) start fresh. Each step is saved before the next
-    one starts (durability "sync"), so a crashed run can resume from its last step."""
+def _turn_inputs(
+    session_id: str, question: str, callbacks: list[BaseCallbackHandler] | None
+) -> tuple[RunState, RunnableConfig]:
     config: RunnableConfig = {
         "configurable": {"thread_id": session_id},
         "run_name": ROOT_RUN_NAME,
@@ -203,8 +206,34 @@ def run_turn(
         "message": None,
         "trace": [RESET_TRACE],
     }
+    return start, config
+
+
+def run_turn(
+    graph: CompiledStateGraph[Any, Any, Any, Any],
+    session_id: str,
+    question: str,
+    callbacks: list[BaseCallbackHandler] | None = None,
+) -> dict[str, Any]:
+    """One request on the session's thread. Earlier turns come from the checkpoint; per-run
+    fields (tool count, answer, message, trace) start fresh. Each step is saved before the next
+    one starts (durability "sync"), so a crashed run can resume from its last step."""
+    start, config = _turn_inputs(session_id, question, callbacks)
     result: dict[str, Any] = graph.invoke(start, config, durability="sync")
     return result
+
+
+def stream_turn(
+    graph: CompiledStateGraph[Any, Any, Any, Any],
+    session_id: str,
+    question: str,
+    callbacks: list[BaseCallbackHandler] | None = None,
+) -> Iterator[tuple[str, dict[str, Any]]]:
+    """The same run as `run_turn`, yielding `(node, update)` as each top-level node finishes
+    (route, then the specialist, then finish). For /chat, which shows progress as it happens."""
+    start, config = _turn_inputs(session_id, question, callbacks)
+    for chunk in graph.stream(start, config, stream_mode="updates", durability="sync"):
+        yield from chunk.items()
 
 
 def resume_turn(graph: CompiledStateGraph[Any, Any, Any, Any], session_id: str) -> dict[str, Any]:
