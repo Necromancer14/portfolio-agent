@@ -1,0 +1,31 @@
+# Public sources for the index. Each repo is pinned to a commit sha.
+# To update: get a new sha with `git ls-remote <repo-url> HEAD`, edit it here, run the indexer.
+
+[[source]]
+name = "portfolio"
+repo = "Necromancer14/maazmahmoodfazal-portfolio"
+commit = "6329b67c8e57bdf1916cf51fbcd3805df27d4e26"
+files = [
+  "index.html",
+  "README.md",
+  "projects/ATS_Booking_Automation/README.md",
+  "projects/COI_Agent/README.md",
+  "projects/Distrivalto_SAP_Automation/README.md",
+  "projects/Email_Procedure_Bot/README.md",
+  "projects/IDRF_LLM_Automation/README.md",
+  "projects/Logistics_Alliance/README.md",
+  "projects/TELUS_Business_Connect/README.md",
+]
+page_urls = { "index.html" = "https://necromancer14.github.io/maazmahmoodfazal-portfolio/" }
+
+[[source]]
+name = "invoice-desk"
+repo = "Necromancer14/invoice-desk"
+commit = "abea8190acf10c2166cb43de63486dd196517f75"
+files = ["README.md", "docs/CASE_STUDY.md"]
+
+[[source]]
+name = "feedback-agent"
+repo = "Necromancer14/feedback-agent"
+commit = "80988f5d2dd1cfe4761a1167b0a5ea3f59054d7e"
+files = ["README.md", "docs/architecture.md", "results/RESULTS.md"]

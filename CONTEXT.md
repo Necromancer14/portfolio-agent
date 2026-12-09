@@ -24,6 +24,8 @@ Project state for Portfolio Agent. Spec: docs/BUILD_PLAN.md. Update at the end o
 - CI actions: checkout@v4 (Node 24 major not verified), setup-python@v6, setup-node@v5.
 - No Makefile in Module 0. Decide at Module 1 step 10 (`make index` / `make eval`).
 
+- **Plan change (Module 1, blocklist):** the blocklist removes only the sentence containing a blocked term, applied to the markdown before chunking (`Blocklist.scrub`). A table row, list item, code line, or a sentence that cannot be isolated (no end punctuation) loses the whole line. A term in a heading, `section_path`, path or url drops the whole chunk (`Blocklist.filter`, kept as the safety net, which is what T1.5 relies on). Matching is whole-word, case-insensitive, with optional plural or possessive (`s`, `'s`), and multi-word terms match across whitespace. Terms are referred to by number only, never printed. T1.4 is now: blocked sentence removed, rest kept, no fragment of the term survives. T1.5 is unchanged.
+
 ## File map
 Layout follows "Repository layout" in docs/BUILD_PLAN.md (Architecture). Folders hold `.gitkeep` until code lands.
 - `backend/pyproject.toml` deps (pinned), ruff, mypy, pytest config. Venv: `backend/.venv` (Python 3.12).
