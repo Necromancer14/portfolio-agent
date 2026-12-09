@@ -1,0 +1,253 @@
+{
+  "$defs": {
+    "Citation": {
+      "properties": {
+        "n": {
+          "title": "N",
+          "type": "integer"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "url": {
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "n",
+        "title",
+        "url"
+      ],
+      "title": "Citation",
+      "type": "object"
+    },
+    "CitationsEvent": {
+      "properties": {
+        "citations": {
+          "items": {
+            "$ref": "#/$defs/Citation"
+          },
+          "title": "Citations",
+          "type": "array"
+        },
+        "event": {
+          "const": "citations",
+          "default": "citations",
+          "title": "Event",
+          "type": "string"
+        }
+      },
+      "required": [
+        "event",
+        "citations"
+      ],
+      "title": "CitationsEvent",
+      "type": "object"
+    },
+    "ErrorEvent": {
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "event": {
+          "const": "error",
+          "default": "error",
+          "title": "Event",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "event",
+        "code",
+        "message"
+      ],
+      "title": "ErrorEvent",
+      "type": "object"
+    },
+    "FinalEvent": {
+      "properties": {
+        "cost_usd": {
+          "title": "Cost Usd",
+          "type": "number"
+        },
+        "event": {
+          "const": "final",
+          "default": "final",
+          "title": "Event",
+          "type": "string"
+        },
+        "ms": {
+          "title": "Ms",
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "answered",
+            "abstained",
+            "refused",
+            "unavailable"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "tokens": {
+          "title": "Tokens",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "event",
+        "status",
+        "tokens",
+        "cost_usd",
+        "ms"
+      ],
+      "title": "FinalEvent",
+      "type": "object"
+    },
+    "RouteEvent": {
+      "properties": {
+        "by": {
+          "enum": [
+            "rule",
+            "model"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "event": {
+          "const": "route",
+          "default": "route",
+          "title": "Event",
+          "type": "string"
+        },
+        "route": {
+          "title": "Route",
+          "type": "string"
+        }
+      },
+      "required": [
+        "event",
+        "route",
+        "by"
+      ],
+      "title": "RouteEvent",
+      "type": "object"
+    },
+    "StepEvent": {
+      "properties": {
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Detail"
+        },
+        "event": {
+          "const": "step",
+          "default": "step",
+          "title": "Event",
+          "type": "string"
+        },
+        "ms": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ms"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "running",
+            "done",
+            "failed",
+            "review"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "event",
+        "name",
+        "status",
+        "ms",
+        "detail"
+      ],
+      "title": "StepEvent",
+      "type": "object"
+    },
+    "TokenEvent": {
+      "properties": {
+        "event": {
+          "const": "token",
+          "default": "token",
+          "title": "Event",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "event",
+        "text"
+      ],
+      "title": "TokenEvent",
+      "type": "object"
+    }
+  },
+  "discriminator": {
+    "mapping": {
+      "citations": "#/$defs/CitationsEvent",
+      "error": "#/$defs/ErrorEvent",
+      "final": "#/$defs/FinalEvent",
+      "route": "#/$defs/RouteEvent",
+      "step": "#/$defs/StepEvent",
+      "token": "#/$defs/TokenEvent"
+    },
+    "propertyName": "event"
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/RouteEvent"
+    },
+    {
+      "$ref": "#/$defs/StepEvent"
+    },
+    {
+      "$ref": "#/$defs/TokenEvent"
+    },
+    {
+      "$ref": "#/$defs/CitationsEvent"
+    },
+    {
+      "$ref": "#/$defs/FinalEvent"
+    },
+    {
+      "$ref": "#/$defs/ErrorEvent"
+    }
+  ]
+}

@@ -30,6 +30,14 @@ def _committed_embed_model() -> str:
 COMMITTED_EMBED_MODEL = _committed_embed_model()
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--update-event-schema",
+        action="store_true",
+        help="rewrite frontend/lib/events.schema.json from app/api/events.py (T8.6)",
+    )
+
+
 @pytest.fixture(autouse=True)
 def required_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Valid dummy settings for every test; run from an empty dir so no real .env is read."""

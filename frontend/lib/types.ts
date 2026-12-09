@@ -57,6 +57,8 @@ export const EVENT_FIELDS = {
   error: { event: true, code: true, message: true } satisfies Fields<ErrorEvent>,
 } as const satisfies Record<EventName, object>;
 
+export const CITATION_FIELDS = { n: true, title: true, url: true } satisfies Fields<Citation>;
+
 // The allowed values of every enum-valued field.
 export const EVENT_ENUMS = {
   route: { by: ["rule", "model"] satisfies RouteEvent["by"][] },
