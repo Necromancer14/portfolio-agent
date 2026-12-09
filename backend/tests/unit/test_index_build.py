@@ -182,3 +182,33 @@ def test_app_startup_does_not_need_the_embed_model(monkeypatch: pytest.MonkeyPat
 
     monkeypatch.delenv("GEMINI_EMBED_MODEL", raising=False)
     assert load_settings().gemini_model == "test-model"
+
+
+# chunk export for labelling
+def test_export_lists_id_section_path_and_first_line(tmp_path: Path) -> None:
+    from app.retrieval.ingest import export_chunk_list
+
+    _, _, out, _ = build(tmp_path)
+    tsv = tmp_path / "chunks_to_label.tsv"
+    n = export_chunk_list(out, tsv)
+    lines = tsv.read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "id\tsection_path\tfirst_line"
+    assert len(lines) == n + 1 and n >= 2
+    rows = [ln.split("\t") for ln in lines[1:]]
+    assert all(len(r) == 3 and r[0] and r[1] and r[2] for r in rows)
+    assert rows[0][0] == "demo-readme-md-00"
+
+
+def test_export_flattens_tabs_and_truncates_long_first_lines(tmp_path: Path) -> None:
+    from app.retrieval.ingest import export_chunk_list
+
+    _, _, out, _ = build(tmp_path)
+    with closing(sqlite3.connect(out)) as con, con:
+        con.execute(
+            "update chunks set text = ?, section_path = ? where rowid = 1",
+            ("\n\n" + "word\tx " * 60, "A\tB"),
+        )
+    tsv = tmp_path / "x.tsv"
+    export_chunk_list(out, tsv)
+    first = tsv.read_text(encoding="utf-8").splitlines()[1].split("\t")
+    assert len(first) == 3 and first[1] == "A B" and len(first[2]) <= 120

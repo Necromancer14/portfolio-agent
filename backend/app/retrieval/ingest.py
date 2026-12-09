@@ -5,7 +5,8 @@ scrubs the text, embeds each chunk once, and writes one SQLite file (chunks, FTS
 metadata: source commits, extra.md hash, embedding model and dimension). check_fresh() compares
 that metadata with sources.toml and extra.md by content, never by timestamp.
 
-Run from backend/:  python -m app.retrieval.ingest
+Run from backend/:  python -m app.retrieval.ingest         (rebuild the index)
+                    python -m app.retrieval.ingest export  (chunk list to label)
 """
 
 import hashlib
@@ -218,12 +219,37 @@ def check_fresh(index_path: Path, sources_file: Path, extra_file: Path) -> list[
     return problems
 
 
+def export_chunk_list(index_path: Path, out_path: Path) -> int:
+    """Write id, section_path and the first line of each chunk as a TSV for labelling."""
+
+    def flat(text: str, limit: int) -> str:
+        return " ".join(text.split())[:limit]
+
+    con = sqlite3.connect(index_path)
+    try:
+        rows = con.execute("select id, section_path, text from chunks order by rowid").fetchall()
+    finally:
+        con.close()
+    lines = ["id\tsection_path\tfirst_line"]
+    for cid, section, text in rows:
+        first = next((ln for ln in text.splitlines() if ln.strip()), "")
+        lines.append(f"{cid}\t{flat(section, 200)}\t{flat(first, 120)}")
+    out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return len(rows)
+
+
 def main() -> None:
+    import sys
+
+    content = Path(__file__).resolve().parents[2] / "content"
+    if sys.argv[1:] == ["export"]:
+        n = export_chunk_list(content / "index.sqlite", content / "chunks_to_label.tsv")
+        print(f"wrote {n} chunks to content/chunks_to_label.tsv")
+        return
     from app.config import load_index_settings
     from app.retrieval.blocklist import load_blocklist
 
     settings = load_index_settings()
-    content = Path(__file__).resolve().parents[2] / "content"
     embedder = vectors.GeminiEmbedder(
         settings.gemini_api_key.get_secret_value(), settings.gemini_embed_model
     )

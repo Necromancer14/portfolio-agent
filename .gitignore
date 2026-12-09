@@ -11,3 +11,4 @@ node_modules/
 *.db
 next-env.d.ts
 *.tsbuildinfo
+backend/content/chunks_to_label.tsv
