@@ -11,12 +11,15 @@ Needs GEMINI_API_KEY and GEMINI_MODEL in backend/.env (LANGSMITH_* there turns t
 import json
 import os
 import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import pytest
+from google.genai.errors import ServerError
 
-from app.agents.research import gemini_chat_model, langsmith_tracing
+from app.agents.research import History, gemini_chat_model, langsmith_tracing
 from app.config import Settings
 from app.graph.harness import Deps, load_agents
 from app.graph.supervisor import RouteDecision, make_router
@@ -29,13 +32,44 @@ GOLDEN = Path(__file__).resolve().parent / "routing_golden.jsonl"
 PAUSE_S = float(os.environ.get("EVAL_PAUSE_S", "4"))  # free-tier rate limits
 
 
+# Gemini sometimes answers 503 "high demand" mid-run. Eval only (the app's handling is Module 8,
+# the Groq fallback Module 11): retry a router call on 5xx, waiting 20 s then 40 s, 3 tries.
+RETRY_WAITS_S = (20.0, 40.0)
+
+
+@dataclass
+class Outcome:
+    row: dict[str, Any]
+    decision: RouteDecision | None  # None: every try failed
+    retries: int = 0
+    error: str | None = None
+
+
 def rows() -> list[dict[str, Any]]:
     lines = GOLDEN.read_text(encoding="utf-8").splitlines()
     return [json.loads(line) for line in lines if line.strip()]
 
 
+def decide_with_retry(
+    decide: Callable[[str, History], RouteDecision],
+    row: dict[str, Any],
+    sleep: Callable[[float], None] = time.sleep,
+) -> Outcome:
+    """Route one question, retrying server errors (5xx). Other errors still raise."""
+    for attempt, wait in enumerate((*RETRY_WAITS_S, None)):
+        try:
+            return Outcome(row, decide(row["question"], []), retries=attempt)
+        except ServerError as exc:
+            if exc.code < 500:
+                raise
+            if wait is None:
+                return Outcome(row, None, retries=attempt, error=f"{exc.code} {exc.status}")
+            sleep(wait)
+    raise AssertionError("unreachable")
+
+
 @pytest.fixture(scope="module")
-def decisions() -> list[tuple[dict[str, Any], RouteDecision]]:
+def outcomes() -> list[Outcome]:
     # Module scope runs before the autouse dummy-env fixture, so the real environment
     # (or backend/.env) supplies the keys.
     settings = Settings(_env_file=BACKEND / ".env")  # type: ignore[call-arg]
@@ -53,22 +87,36 @@ def decisions() -> list[tuple[dict[str, Any], RouteDecision]]:
     out = []
     with langsmith_tracing(settings):
         for row in rows():
-            decision = decide(row["question"], [])
-            out.append((row, decision))
-            if decision.route_by == "model":
+            outcome = decide_with_retry(decide, row)
+            out.append(outcome)
+            if outcome.decision is None or outcome.decision.route_by == "model":
                 time.sleep(PAUSE_S)
     return out
 
 
-def test_t3_9_routing_accuracy_and_rule_share(
-    decisions: list[tuple[dict[str, Any], RouteDecision]],
-) -> None:
-    misses = [(r, d) for r, d in decisions if d.route != r["route"]]
-    by_rule = sum(d.route_by == "rule" for _, d in decisions)
-    total = len(decisions)
-    print(f"\nT3.9 routing: {total - len(misses)}/{total} correct, {by_rule}/{total} by rule")
-    for row, d in misses:
-        print(f"  MISS {row['id']}: expected {row['route']}, got {d.route} ({d.route_by})"
-              f" - {row['question'][:80]}")
-    assert (total - len(misses)) / total >= 0.95
+def test_t3_9_routing_accuracy_and_rule_share(outcomes: list[Outcome]) -> None:
+    """A question whose router call failed every try counts as an error: not correct, and
+    not routed by rule."""
+    total = len(outcomes)
+    errors = [o for o in outcomes if o.decision is None]
+    misses = [o for o in outcomes if o.decision is not None and o.decision.route != o.row["route"]]
+    correct = total - len(errors) - len(misses)
+    by_rule = sum(o.decision is not None and o.decision.route_by == "rule" for o in outcomes)
+    retried = [o for o in outcomes if o.retries > 0]
+    print(
+        f"\nT3.9 routing: {correct}/{total} correct, {len(misses)} wrong, {len(errors)} errors,"
+        f" {by_rule}/{total} by rule"
+    )
+    for o in retried:
+        result = "failed" if o.decision is None else "ok"
+        print(f"  RETRY {o.row['id']}: {o.retries} retr{'y' if o.retries == 1 else 'ies'},"
+              f" then {result} - {o.row['question'][:80]}")
+    for o in misses:
+        assert o.decision is not None
+        print(f"  MISS {o.row['id']}: expected {o.row['route']}, got {o.decision.route}"
+              f" ({o.decision.route_by}) - {o.row['question'][:80]}")
+    for o in errors:
+        print(f"  ERROR {o.row['id']}: {o.error} after {o.retries + 1} tries"
+              f" - {o.row['question'][:80]}")
+    assert correct / total >= 0.95
     assert by_rule / total >= 0.6
