@@ -111,6 +111,28 @@ def test_relevant_question_returns_chunks_best_first() -> None:
     assert len(result.chunks) <= 4
 
 
+def test_each_returned_chunk_has_its_fused_score_and_cosine() -> None:
+    emb = FakeEmbedder()
+    con = make_con(emb)
+    question = "LangGraph review interrupt"
+    result = Retriever(con, emb, threshold=0.0).retrieve(question)
+    assert [s.chunk_id for s in result.scores] == [c.id for c in result.chunks]
+    fused = [s.fused for s in result.scores]
+    assert fused == sorted(fused, reverse=True)
+    vecs = vectors.load_vectors(con, emb.model_id, emb.dim)
+    query = emb.embed_query(question)
+    for s in result.scores:
+        assert s.cosine == pytest.approx(vectors.cosine(query, vecs[s.chunk_id]))
+    assert result.scores[0].cosine == pytest.approx(result.best_cosine)
+
+
+def test_gated_or_blank_retrieval_has_no_scores() -> None:
+    emb = FakeEmbedder()
+    retriever = Retriever(make_con(emb), emb)
+    assert retriever.retrieve("best pizza in Riyadh").scores == []
+    assert retriever.retrieve("   ").scores == []
+
+
 def test_unrelated_question_returns_no_chunks() -> None:
     emb = FakeEmbedder()
     result = Retriever(make_con(emb), emb).retrieve("best pizza in Riyadh")

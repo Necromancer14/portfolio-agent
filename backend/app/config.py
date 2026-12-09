@@ -10,10 +10,12 @@ class Settings(BaseSettings):
     # Required, no default.
     gemini_api_key: SecretStr = Field(min_length=1)
     gemini_model: str = Field(min_length=1)
+    gemini_embed_model: str = Field(min_length=1)  # query embeddings run on the server
     daily_token_budget: int = Field(gt=0)
 
     # Defaults.
     database_url: str = "sqlite:///./portfolio_agent.db"
+    index_path: str = "content/index.sqlite"  # relative to the working dir (backend/)
     rate_limit_per_min: int = 60
     max_tool_calls: int = 3
     max_chunks: int = 4
@@ -22,6 +24,7 @@ class Settings(BaseSettings):
     groq_api_key: SecretStr | None = None
     groq_model: str | None = None
     langsmith_api_key: SecretStr | None = None
+    langsmith_project: str | None = None
 
 
 def load_settings() -> Settings:
