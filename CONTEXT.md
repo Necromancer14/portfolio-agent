@@ -6,7 +6,7 @@ Project state for Portfolio Agent. Spec: docs/BUILD_PLAN.md. Update at the end o
 - **Module 0 done** (T0.1 to T0.8 pass; T0.7 checked by Maaz on the deployed UI, which showed backend version `4d5d0ee`).
 - **Module 1 done** (steps 1 to 10; T1.1 to T1.8 and T1.10 pass in the unit suite, T1.9 passes as an `eval` test run locally with real embeddings). Committed on `main` locally, not pushed, so CI has not run the Module 1 tests yet. T1.5 runs when `BLOCKLIST` is set (run locally, passed).
 - **Module 2 done.** T2.1 to T2.8 pass in the unit suite (187 passed, ruff and mypy clean). Eval run by Maaz: 6/6 pass (T2.9, T2.10, T2.11); Maaz checked the T2.11 report: 0 claims contradict a source. Traces visible in LangSmith.
-- **Module 3: code done, T3.9 eval pending (Maaz runs it).** T3.1 to T3.8 and T3.10 to T3.12 pass (246 passed, 2 skipped; ruff and mypy clean). T3.9 golden set reviewed by Maaz; eval not yet run. Also for Maaz: LangSmith trace check. Next per CLAUDE.md order: 8 (steps 1-3, 5-7).
+- **Module 3 done.** T3.1 to T3.8 and T3.10 to T3.12 pass (246 passed, 2 skipped; ruff and mypy clean). T3.9 eval run by Maaz: 29/30 correct (96.7%), 0 errors, 19/30 by rule (63%). One miss: r06 "What happens when an invoice has a changed bank account number?" routed to invoice instead of research (re-check in Module 6). Next per CLAUDE.md order: 8 (steps 1-3, 5-7).
 
 ## Deployment
 - UI (Vercel): https://portfolio-agent-wheat.vercel.app
@@ -115,10 +115,10 @@ Indexing, from `backend/` (needs `GEMINI_API_KEY`, `GEMINI_EMBED_MODEL`, `BLOCKL
 - eval tests (real model calls, never in CI): `.venv/Scripts/python.exe -m pytest -m eval` (`make eval`). T1.9 (`tests/eval/test_retrieval_recall.py`): about 59 query-embedding calls, about 30 s; needs `GEMINI_API_KEY` and `GEMINI_EMBED_MODEL` in `backend/.env` or the environment.
 - Research evals (T2.9 to T2.11, real Gemini calls): `.venv/Scripts/python.exe -m pytest -m eval -s tests/eval/test_research_eval.py`. 27 questions, each one query embedding plus one chat call, no cache; `EVAL_PAUSE_S` (default 4) between questions. Needs the four required keys in `backend/.env`; `LANGSMITH_API_KEY` and `LANGSMITH_PROJECT` there turn on tracing. `-s` prints the T2.11 report (claims, dropped claims, expected facts found or missing, quotes) for the contradiction check.
 
-- Routing eval (T3.9, real Gemini router calls on the 11 model-routed questions only, no specialist calls): `.venv/Scripts/python.exe -m pytest -m eval -s tests/eval/test_routing_eval.py`. Needs `GEMINI_API_KEY`, `GEMINI_MODEL` in `backend/.env`; `EVAL_PAUSE_S` (default 4) after each router call.
+- Routing eval (T3.9, real Gemini router calls on the 11 model-routed questions only, no specialist calls): `.venv/Scripts/python.exe -m pytest -m eval -s tests/eval/test_routing_eval.py`. Needs `GEMINI_API_KEY`, `GEMINI_MODEL` in `backend/.env`; `EVAL_PAUSE_S` (default 4) after each router call. Gemini 5xx is retried in the eval only (20 s, 40 s; 3 tries); the report lists RETRY, MISS and ERROR lines, and a question failing all tries counts as an error, not a crash.
 
 ## Open items
-- **Module 3 T3.9 eval**: Maaz to run it (accuracy >= 95%, rule share >= 60% on the set) and check the LangSmith trace; then Module 3 is done.
+- **Module 6: re-check routing miss r06** (T3.9): the model router sent "What happens when an invoice has a changed bank account number?" to invoice (the demo) instead of research (how Invoice Desk behaves). When the invoice agent is real, check this question and similar "how does Invoice Desk handle X" questions; adjust the invoice description in agents.yaml or the router prompt if needed, then rerun T3.9.
 - **Module 8**: `/chat` calls `run_turn(app.state.graph, session_id, question)`; add `AGENTS_PATH`/`CHECKPOINT_PATH` on Render only if non-default.
 - **Model errors (seen in the T3.9 eval):** Gemini returned 503 "high demand". Router and model errors currently propagate out of `run_turn` (no handling in the graph). Module 8 must map them to the error event (friendly message + retry); Module 11 adds the Groq fallback (T11.1).
 - **Unexplained vitest failure (Module 0 step 6):** once, running the full frontend suite right after the T0.8 leak check, both test files failed with "no tests"; the error was not captured and two later runs passed. If it happens again, capture the full error output.
