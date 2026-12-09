@@ -39,3 +39,7 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run test:bundle
+      # E2E against the fake backend (no real model). Chromium only; --with-deps installs the
+      # system libraries it needs on the Ubuntu runner.
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e

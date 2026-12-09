@@ -12,3 +12,7 @@ node_modules/
 next-env.d.ts
 *.tsbuildinfo
 backend/content/chunks_to_label.tsv
+# Playwright output, and a notice file that `next dev` re-creates on every run
+frontend/test-results/
+frontend/playwright-report/
+frontend/AGENTS.md
