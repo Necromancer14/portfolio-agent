@@ -9,9 +9,13 @@ from app.retrieval.bm25 import Hit
 from app.retrieval.chunk import Chunk
 
 RRF_K = 60
-POOL = 10  # top results taken from each index before fusing
-# PLACEHOLDER. Chosen on the labelled 40-question set in step 8; do not rely on this value.
-RELEVANCE_THRESHOLD = 0.5
+POOL = 10  # top vector results taken before fusing
+# Top BM25 results taken before fusing. The plan said 10; 5 was chosen in Module 1 step 8
+# (recall at 4 on 49 labelled questions: 0.959 with 5, 0.898 with 10, vector alone 0.918).
+BM25_DEPTH = 5
+# Cosine of the best fused chunk below which retrieval returns nothing. Set in step 8 just
+# above the highest out-of-scope question (0.5475); the lowest in-scope question is 0.5532.
+RELEVANCE_THRESHOLD = 0.55
 
 
 def rrf(rankings: list[list[str]], k: int = RRF_K) -> list[tuple[str, float]]:
@@ -28,10 +32,15 @@ def rrf(rankings: list[list[str]], k: int = RRF_K) -> list[tuple[str, float]]:
 
 
 def fuse(
-    keyword: list[Hit], vector: list[Hit], pool: int = POOL, limit: int = 4
+    keyword: list[Hit],
+    vector: list[Hit],
+    pool: int = POOL,
+    limit: int = 4,
+    bm25_depth: int = BM25_DEPTH,
 ) -> list[tuple[str, float]]:
-    """Fuse the top `pool` of each ranked list and return the top `limit` as (id, score)."""
-    return rrf([[h.id for h in keyword[:pool]], [h.id for h in vector[:pool]]])[:limit]
+    """Fuse the top `bm25_depth` keyword hits with the top `pool` vector hits and return
+    the top `limit` as (id, score)."""
+    return rrf([[h.id for h in keyword[:bm25_depth]], [h.id for h in vector[:pool]]])[:limit]
 
 
 @dataclass(frozen=True)
@@ -49,8 +58,10 @@ class Retriever:
         embedder: vectors.Embedder,
         max_chunks: int = 4,
         threshold: float = RELEVANCE_THRESHOLD,
+        bm25_depth: int = BM25_DEPTH,
     ) -> None:
         self._con = con
+        self._bm25_depth = bm25_depth
         self._embedder = embedder
         self._max_chunks = max_chunks
         self._threshold = threshold
@@ -71,10 +82,10 @@ class Retriever:
     def retrieve(self, question: str) -> Retrieval:
         if not question.strip():
             return Retrieval([], 0.0)
-        keyword = bm25.search(self._con, question, POOL)
+        keyword = bm25.search(self._con, question, self._bm25_depth)
         query = self._embedder.embed_query(question)
         semantic = vectors.rank_by_cosine(query, self._vectors, POOL)
-        fused = fuse(keyword, semantic, POOL, self._max_chunks)
+        fused = fuse(keyword, semantic, POOL, self._max_chunks, self._bm25_depth)
         if not fused:
             return Retrieval([], 0.0)
         best = vectors.cosine(query, self._vectors[fused[0][0]])

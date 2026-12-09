@@ -6,7 +6,7 @@ import pytest
 from app.retrieval import bm25, vectors
 from app.retrieval.bm25 import Hit
 from app.retrieval.chunk import Chunk
-from app.retrieval.fuse import RELEVANCE_THRESHOLD, Retriever, fuse, rrf
+from app.retrieval.fuse import BM25_DEPTH, RELEVANCE_THRESHOLD, Retriever, fuse, rrf
 from tests.fakes import FakeEmbedder
 
 
@@ -48,6 +48,21 @@ def test_fuse_takes_the_top_n_from_each_list_and_returns_top_max() -> None:
     assert len(out) == 4
     assert {o for o, _ in out} <= {f"k{i}" for i in range(10)} | {f"v{i}" for i in range(10)}
     assert all(cid not in ("k10", "k11", "v10", "v11") for cid, _ in out)
+
+
+# Step 8 (plan change): BM25 contributes only its top BM25_DEPTH (5) hits; vectors keep 10.
+def test_fuse_takes_the_top_5_bm25_hits_and_top_10_vector_hits_by_default() -> None:
+    kw = [Hit(f"k{i}", 10.0 - i) for i in range(12)]
+    vec = [Hit(f"v{i}", 1.0 - i / 100) for i in range(12)]
+    ids = {cid for cid, _ in fuse(kw, vec, limit=100)}
+    assert BM25_DEPTH == 5
+    assert ids == {f"k{i}" for i in range(5)} | {f"v{i}" for i in range(10)}
+
+
+def test_fuse_bm25_depth_is_a_parameter() -> None:
+    kw = [Hit(f"k{i}", 10.0 - i) for i in range(12)]
+    ids = {cid for cid, _ in fuse(kw, [], limit=100, bm25_depth=10)}
+    assert ids == {f"k{i}" for i in range(10)}
 
 
 # T1.8
@@ -107,6 +122,22 @@ def test_threshold_is_a_parameter() -> None:
     emb = FakeEmbedder()
     r = Retriever(make_con(emb), emb, threshold=0.99)
     assert r.retrieve("LangGraph review interrupt").chunks == []
+
+
+def test_retriever_asks_bm25_for_bm25_depth_hits(monkeypatch: pytest.MonkeyPatch) -> None:
+    emb = FakeEmbedder()
+    con = make_con(emb)
+    asked: list[int] = []
+    real_search = bm25.search
+
+    def spy(c: sqlite3.Connection, question: str, limit: int = 10) -> list[Hit]:
+        asked.append(limit)
+        return real_search(c, question, limit)
+
+    monkeypatch.setattr(bm25, "search", spy)
+    Retriever(con, emb).retrieve("LangGraph review interrupt")
+    Retriever(con, emb, bm25_depth=2).retrieve("LangGraph review interrupt")
+    assert asked == [BM25_DEPTH, 2]
 
 
 def test_max_chunks_limits_the_result() -> None:
