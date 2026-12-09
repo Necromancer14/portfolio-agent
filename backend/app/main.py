@@ -9,8 +9,12 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import create_engine
 
-from app.agents.research import AnswerCache, ResearchAgent, gemini_chat_model, index_version
+from app.agents.research import AnswerCache, gemini_chat_model, index_version
+from app.budget import Budget
 from app.config import CorsSettings, load_settings
+from app.graph.harness import Deps, load_agents
+from app.graph.state import make_checkpointer
+from app.graph.supervisor import build_graph
 from app.retrieval.fuse import Retriever
 from app.retrieval.vectors import GeminiEmbedder
 
@@ -41,11 +45,14 @@ def get_version() -> str:
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = load_settings()  # refuses to start if a required key is missing
     app.state.settings = settings
+    # Refuses to start if agents.yaml is invalid; the error names the agent and the field.
+    agents = load_agents(settings.agents_path, settings.max_tool_calls)
     path = Path(settings.index_path)
     if not path.is_file():
         raise RuntimeError(f"Index not found at {path} (set INDEX_PATH or run the indexer)")
     con = sqlite3.connect(f"file:{path.resolve().as_posix()}?mode=ro", uri=True,
                           check_same_thread=False)
+    checkpoints = sqlite3.connect(settings.checkpoint_path, check_same_thread=False)
     engine = create_engine(settings.database_url)
     try:
         embedder = GeminiEmbedder(
@@ -55,15 +62,22 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # from the model the index was built with.
         retriever = Retriever(con, embedder, max_chunks=settings.max_chunks)
         app.state.index_version = index_version(con)
-        app.state.research = ResearchAgent(
-            retriever,
-            gemini_chat_model(settings),
+        deps = Deps(
+            model_for=lambda limits: gemini_chat_model(
+                settings, limits.max_output_tokens, limits.timeout_s
+            ),
+            retriever=retriever,
             cache=AnswerCache(engine),
             index_version=app.state.index_version,
+            budget=Budget(engine, settings.daily_token_budget),
+            tools={},  # tool implementations land with their modules (5, 6, 7)
+            max_tool_calls=settings.max_tool_calls,
         )
+        app.state.graph = build_graph(agents, deps, make_checkpointer(checkpoints))
         yield
     finally:
         con.close()
+        checkpoints.close()
         engine.dispose()
 
 

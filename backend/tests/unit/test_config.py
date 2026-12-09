@@ -2,8 +2,8 @@ import os
 
 import pytest
 from fastapi.testclient import TestClient
+from langgraph.graph.state import CompiledStateGraph
 
-from app.agents.research import ResearchAgent
 from app.config import load_settings
 from app.main import app
 from app.retrieval.vectors import VectorIndexMismatch
@@ -56,9 +56,13 @@ def test_startup_fails_when_the_embed_model_does_not_match_the_index(
             pass
 
 
-def test_startup_opens_the_index_and_builds_the_research_agent() -> None:
+def test_startup_opens_the_index_and_builds_the_supervisor_graph() -> None:
     # conftest points INDEX_PATH at the committed index, with its embedding model.
     assert os.environ["INDEX_PATH"] == str(COMMITTED_INDEX)
     with TestClient(app) as client:  # no network: building clients makes no calls
-        assert isinstance(client.app.state.research, ResearchAgent)  # type: ignore[attr-defined]
+        graph = client.app.state.graph  # type: ignore[attr-defined]
+        assert isinstance(graph, CompiledStateGraph)
+        assert {"route", "research", "jobmatch", "github", "invoice", "contact"} <= set(
+            graph.nodes
+        )
         assert len(client.app.state.index_version) == 64  # type: ignore[attr-defined]

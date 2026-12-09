@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     # Defaults.
     database_url: str = "sqlite:///./portfolio_agent.db"
     index_path: str = "content/index.sqlite"  # relative to the working dir (backend/)
+    agents_path: str | None = None  # None: app/agents.yaml shipped with the package
+    checkpoint_path: str = "checkpoints.db"  # graph checkpoints (SQLite), relative to cwd
     rate_limit_per_min: int = 60
     max_tool_calls: int = 3
     max_chunks: int = 4

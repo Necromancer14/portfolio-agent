@@ -1,4 +1,5 @@
-from typing import Any
+from collections.abc import Callable, Sequence
+from typing import Any, cast
 
 from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.language_models import LanguageModelInput
@@ -6,25 +7,31 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.runnables import Runnable, RunnableLambda
-from pydantic import BaseModel, ValidationError
+from langchain_core.tools import BaseTool
+from pydantic import BaseModel, Field, ValidationError
 
 from app.retrieval.chunk import Chunk
 from app.retrieval.fuse import Retrieval
 
 
 class FakeReply(BaseModel):
-    """One scripted reply: the text and the token counts it reports."""
+    """One scripted reply: the text, the tool calls it asks for ({"name", "args"}) and the
+    token counts it reports."""
 
-    text: str
+    text: str = ""
+    tool_calls: list[dict[str, Any]] = Field(default_factory=list)
     tokens_in: int = 0
     tokens_out: int = 0
 
 
 class FakeChatModel(BaseChatModel):
-    """Chat model for tests: returns scripted replies in order, never calls a network."""
+    """Chat model for tests: returns scripted replies in order, never calls a network.
+    `inputs` holds the messages of every call; `bound_tools` the tool names last bound."""
 
     script: list[FakeReply]
     calls: int = 0
+    inputs: list[list[BaseMessage]] = Field(default_factory=list)
+    bound_tools: list[str] = Field(default_factory=list)
 
     @property
     def _llm_type(self) -> str:
@@ -41,8 +48,13 @@ class FakeChatModel(BaseChatModel):
             raise AssertionError(f"FakeChatModel script exhausted after {self.calls} call(s)")
         reply = self.script[self.calls]
         self.calls += 1
+        self.inputs.append(list(messages))
         message = AIMessage(
             content=reply.text,
+            tool_calls=[
+                {"name": c["name"], "args": c.get("args", {}), "id": f"call-{self.calls}-{i}"}
+                for i, c in enumerate(reply.tool_calls)
+            ],
             usage_metadata={
                 "input_tokens": reply.tokens_in,
                 "output_tokens": reply.tokens_out,
@@ -50,6 +62,17 @@ class FakeChatModel(BaseChatModel):
             },
         )
         return ChatResult(generations=[ChatGeneration(message=message)])
+
+    def bind_tools(
+        self,
+        tools: Sequence[dict[str, Any] | type | Callable[..., Any] | BaseTool],
+        *,
+        tool_choice: str | None = None,
+        **kwargs: Any,
+    ) -> Runnable[LanguageModelInput, AIMessage]:
+        """Record the tool names; the scripted replies decide which tools are called."""
+        self.bound_tools = [t.name if isinstance(t, BaseTool) else str(t) for t in tools]
+        return cast(Runnable[LanguageModelInput, AIMessage], self)
 
     def with_structured_output(
         self,
@@ -80,6 +103,37 @@ class FakeChatModel(BaseChatModel):
             return parsed
 
         return RunnableLambda(run)
+
+
+def make_graph(
+    model: BaseChatModel,
+    *,
+    config_path: Any = None,
+    retriever: Any = None,
+    budget: Any = None,
+    tools: dict[str, BaseTool] | None = None,
+    max_tool_calls: int = 3,
+    checkpointer: Any = None,
+) -> Any:
+    """The supervisor graph with fakes: `model` serves every model call (router and agents),
+    an in-memory checkpointer unless one is given, the real agents.yaml unless a path is given."""
+    import sqlite3
+
+    from app.graph.harness import Deps, load_agents
+    from app.graph.state import make_checkpointer
+    from app.graph.supervisor import build_graph
+
+    config = load_agents(config_path, max_tool_calls)
+    deps = Deps(
+        model_for=lambda limits: model,
+        retriever=retriever if retriever is not None else FakeRetriever([]),
+        budget=budget,
+        tools=tools or {},
+        max_tool_calls=max_tool_calls,
+    )
+    if checkpointer is None:
+        checkpointer = make_checkpointer(sqlite3.connect(":memory:", check_same_thread=False))
+    return build_graph(config, deps, checkpointer)
 
 
 class FakeRetriever:

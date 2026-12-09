@@ -6,7 +6,7 @@ import json
 import sqlite3
 import time
 import unicodedata
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -16,6 +16,7 @@ from typing import Any, Literal, Protocol
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+from langchain_core.runnables import RunnableLambda
 from langchain_core.tracers.context import tracing_v2_enabled
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langsmith import Client
@@ -23,7 +24,7 @@ from pydantic import BaseModel, field_validator
 from sqlalchemy import Engine, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
-from app.budget import utc_now
+from app.budget import BudgetLike, utc_now
 from app.config import Settings
 from app.guards.output import check_citations, check_numbers
 from app.retrieval.chunk import Chunk
@@ -65,10 +66,31 @@ def format_chunks(chunks: list[Chunk]) -> str:
     return "\n\n".join(f"[{c.id}] {c.section_path}\n{c.text}" for c in chunks)
 
 
-def build_messages(question: str, chunks: list[Chunk]) -> list[BaseMessage]:
-    """System prompt (static), then one user message with the chunks and the question."""
+History = Sequence[Mapping[str, object]]  # turns: {"question": str, "answer": str}
+
+
+def history_messages(history: History) -> list[BaseMessage]:
+    """Earlier turns as user and assistant messages. The caller cuts history to the last 3."""
+    messages: list[BaseMessage] = []
+    for turn in history:
+        messages += [HumanMessage(str(turn["question"])), AIMessage(str(turn["answer"]))]
+    return messages
+
+
+def build_messages(
+    question: str,
+    chunks: list[Chunk],
+    history: History = (),
+    system: str | None = None,
+) -> list[BaseMessage]:
+    """System prompt (static), earlier turns if any, then one user message with the chunks and
+    the question."""
     body = f"Chunks:\n\n{format_chunks(chunks)}\n\nQuestion: {question}"
-    return [SystemMessage(system_prompt()), HumanMessage(body)]
+    return [
+        SystemMessage(system if system is not None else system_prompt()),
+        *history_messages(history),
+        HumanMessage(body),
+    ]
 
 
 class RetrieverLike(Protocol):
@@ -77,9 +99,12 @@ class RetrieverLike(Protocol):
 
 @dataclass(frozen=True)
 class TraceEvent:
-    """One step of a run, for the UI's trace panel. Module 3 moves this into graph state."""
+    """One step of a run, for the UI's trace panel. Kept in the graph state (`RunState.trace`).
+    `reset` is a marker the graph uses to clear the trace at the start of a run."""
 
-    kind: Literal["cache", "retrieve", "model", "check"]
+    kind: Literal[
+        "cache", "retrieve", "model", "check", "route", "tool", "limit", "budget", "reset"
+    ]
     data: dict[str, Any]
 
 
@@ -177,14 +202,22 @@ class AnswerCache:
 # ---- the real model and tracing
 
 
-def gemini_chat_model(settings: Settings) -> ChatGoogleGenerativeAI:
+def gemini_chat_model(
+    settings: Settings,
+    max_output_tokens: int | None = None,
+    timeout_s: float | None = None,
+) -> ChatGoogleGenerativeAI:
     """The production chat model. The model id comes only from GEMINI_MODEL. Temperature 0:
-    answers should restate the chunks, not vary. Two retries keep a failing call cheap."""
+    answers should restate the chunks, not vary. Two retries keep a failing call cheap.
+    Per-agent limits (agents.yaml) set max_output_tokens and timeout (fields checked in
+    langchain-google-genai 4.5.4 _common.py)."""
     return ChatGoogleGenerativeAI(
         model=settings.gemini_model,
         google_api_key=settings.gemini_api_key,
         temperature=0,
         max_retries=2,
+        max_output_tokens=max_output_tokens,
+        timeout=timeout_s,
     )
 
 
@@ -210,27 +243,40 @@ class ResearchAgent:
         model: BaseChatModel,
         cache: AnswerCache | None = None,
         index_version: str = "",
+        budget: BudgetLike | None = None,
+        system: str | None = None,
     ) -> None:
         self._retriever = retriever
         self._model = model
         self._cache = cache
         self._index_version = index_version
+        self._budget = budget
+        self._system = system
 
-    def ask(self, question: str) -> ResearchReply:
-        if self._cache is not None:
-            hit = self._cache.get(question, self._index_version)
+    def ask(self, question: str, history: History = ()) -> ResearchReply:
+        """Answer `question`. With earlier turns, the model sees them and the answer cache is
+        skipped (its key is the question alone). Raises BudgetExceeded, before any model call,
+        when today's budget is used up."""
+        cache = self._cache if not history else None
+        if cache is not None:
+            hit = cache.get(question, self._index_version)
             if hit is not None:
                 return reply_for(hit, [TraceEvent("cache", {"hit": True})], cached=True)
         trace: list[TraceEvent] = []
-        answer, cacheable = self._answer(question, trace)
-        if cacheable and self._cache is not None:
-            self._cache.put(question, self._index_version, answer)
+        answer, cacheable = self._answer(question, history, trace)
+        if cacheable and cache is not None:
+            cache.put(question, self._index_version, answer)
         return reply_for(answer, trace)
 
-    def _answer(self, question: str, trace: list[TraceEvent]) -> tuple[Answer, bool]:
+    def _answer(
+        self, question: str, history: History, trace: list[TraceEvent]
+    ) -> tuple[Answer, bool]:
         """The checked answer, and whether it may be cached (not after a parse failure).
-        Appends retrieve, model and check events to `trace`."""
-        retrieval = self._retriever.retrieve(question)
+        Appends retrieve, model and check events to `trace`. Retrieve, model and check run as
+        named runnables, so a LangSmith trace shows them as steps."""
+        retrieval: Retrieval = RunnableLambda(self._retriever.retrieve, name="retrieve").invoke(
+            question
+        )
         trace.append(
             TraceEvent(
                 "retrieve",
@@ -248,21 +294,25 @@ class ResearchAgent:
         # model ignores it. Checked in langchain-google-genai 4.5.4 chat_models.py.
         structured = self._model.with_structured_output(
             Answer, include_raw=True, method="json_schema"
-        )
+        ).with_config(run_name="model")
+        if self._budget is not None:
+            self._budget.check()  # raises BudgetExceeded: no model call
         start = time.perf_counter()
-        out = structured.invoke(build_messages(question, retrieval.chunks))
+        out = structured.invoke(
+            build_messages(question, retrieval.chunks, history, self._system)
+        )
         latency_ms = round((time.perf_counter() - start) * 1000)
         raw = out.get("raw") if isinstance(out, dict) else None
         usage = raw.usage_metadata if isinstance(raw, AIMessage) else None
         parsed = out.get("parsed") if isinstance(out, dict) else None
+        tokens_in = usage["input_tokens"] if usage else 0
+        tokens_out = usage["output_tokens"] if usage else 0
+        if self._budget is not None:
+            self._budget.record(tokens_in, tokens_out)
         trace.append(
             TraceEvent(
                 "model",
-                {
-                    "tokens_in": usage["input_tokens"] if usage else 0,
-                    "tokens_out": usage["output_tokens"] if usage else 0,
-                    "latency_ms": latency_ms,
-                },
+                {"tokens_in": tokens_in, "tokens_out": tokens_out, "latency_ms": latency_ms},
             )
         )
 
@@ -271,23 +321,31 @@ class ResearchAgent:
                 TraceEvent("check", {"kept": [], "dropped": [], "error": "unparseable output"})
             )
             return ABSTAINED, False
-        # The model sees each chunk as section_path plus text, so numbers may come from either.
-        texts = {c.id: f"{c.section_path}\n{c.text}" for c in retrieval.chunks}
-        claims = parsed.claims if parsed.status == "answered" else []
-        cited = check_citations(claims, texts.keys())
-        grounded = check_numbers(cited.kept, texts)
-        trace.append(
-            TraceEvent(
-                "check",
-                {
-                    "model_status": parsed.status,
-                    "kept": [_claim_data(c) for c in grounded.kept],
-                    "dropped": [
-                        _claim_data(d.claim, d.reason) for d in cited.dropped + grounded.dropped
-                    ],
-                },
-            )
+        checked: tuple[Answer, TraceEvent] = RunnableLambda(_check, name="check").invoke(
+            (parsed, retrieval.chunks)
         )
-        if not grounded.kept:
-            return ABSTAINED, True
-        return parsed.model_copy(update={"claims": grounded.kept}), True
+        answer, event = checked
+        trace.append(event)
+        return answer, True
+
+
+def _check(args: tuple[Answer, list[Chunk]]) -> tuple[Answer, TraceEvent]:
+    """Citation and number checks. The answer keeps only grounded claims; none left means
+    abstain."""
+    parsed, chunks = args
+    # The model sees each chunk as section_path plus text, so numbers may come from either.
+    texts = {c.id: f"{c.section_path}\n{c.text}" for c in chunks}
+    claims = parsed.claims if parsed.status == "answered" else []
+    cited = check_citations(claims, texts.keys())
+    grounded = check_numbers(cited.kept, texts)
+    event = TraceEvent(
+        "check",
+        {
+            "model_status": parsed.status,
+            "kept": [_claim_data(c) for c in grounded.kept],
+            "dropped": [_claim_data(d.claim, d.reason) for d in cited.dropped + grounded.dropped],
+        },
+    )
+    if not grounded.kept:
+        return ABSTAINED, event
+    return parsed.model_copy(update={"claims": grounded.kept}), event
