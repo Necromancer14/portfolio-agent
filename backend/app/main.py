@@ -10,6 +10,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import create_engine
 
 from app.agents.research import AnswerCache, gemini_chat_model, index_version
+from app.api.chat import make_chunk_lookup
+from app.api.chat import router as chat_router
 from app.budget import Budget
 from app.config import CorsSettings, load_settings
 from app.graph.harness import Deps, load_agents
@@ -74,6 +76,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             max_tool_calls=settings.max_tool_calls,
         )
         app.state.graph = build_graph(agents, deps, make_checkpointer(checkpoints))
+        app.state.chunk_lookup = make_chunk_lookup(con)
         yield
     finally:
         con.close()
@@ -89,6 +92,8 @@ def create_app() -> FastAPI:
         allow_methods=["GET", "POST"],
         allow_headers=["Content-Type"],
     )
+
+    application.include_router(chat_router)
 
     @application.get("/health")
     def health() -> dict[str, str]:
