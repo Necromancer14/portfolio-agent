@@ -1,0 +1,274 @@
+/* Tokens copied from the portfolio's index.html (pinned commit 23ddfd6), so the two match.
+   Dark is the default; light applies when <html data-theme="light">. Teal (--ok) marks done,
+   amber (--signal) marks a step waiting for human review. */
+:root,
+:root[data-theme="dark"] {
+  --bg: #141a21;
+  --surface: #1c242e;
+  --ink: #eef2f5;
+  --muted: #a3afba;
+  --line: #2d3946;
+  --wire: #51626f;
+  --signal: #f2a541;
+  --ok: #4fd1b5;
+  --loop: #8b9cff;
+  --chip: #253040;
+  --glow: rgba(79, 209, 181, 0.12);
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --bg: #f2f3ef;
+  --surface: #ffffff;
+  --ink: #0d1318;
+  --muted: #4b5661;
+  --line: #d6d9d3;
+  --wire: #9aa49f;
+  --signal: #b45309;
+  --ok: #0b7a6e;
+  --loop: #4353c9;
+  --chip: #e7eae4;
+  --glow: rgba(11, 122, 110, 0.13);
+  color-scheme: light;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  /* The portfolio uses Archivo (a local font file this app does not ship): same stack,
+     falling back to the system font. */
+  font-family: "Archivo", system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 1.0625rem;
+  line-height: 1.6;
+}
+
+a {
+  color: inherit;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+a:hover {
+  text-decoration-thickness: 2px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ok);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+.mono,
+.trace {
+  font-family: "JetBrains Mono", Consolas, "SF Mono", ui-monospace, monospace;
+}
+
+.page {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 24px 16px 48px;
+}
+
+.page-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 12px;
+  margin-bottom: 20px;
+}
+
+.page-head h1 {
+  font-size: 1.25rem;
+  margin: 0;
+}
+
+.muted,
+.waking {
+  color: var(--muted);
+}
+
+.waking {
+  border: 1px solid var(--signal);
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin: 0 0 16px;
+}
+
+button {
+  font: inherit;
+  color: var(--ink);
+  background: var(--chip);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 14px;
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--ok);
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.starters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+.starters button {
+  text-align: left;
+}
+
+.messages {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 20px;
+}
+
+.question {
+  margin: 0 0 8px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.question::before {
+  content: "You: ";
+}
+
+.answer {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-height: 1.6em;
+}
+
+.error {
+  border: 1px solid var(--signal);
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin: 8px 0;
+}
+
+.error p {
+  margin: 0 0 8px;
+}
+
+.citations {
+  margin: 8px 0;
+  padding-left: 0;
+  list-style: none;
+  font-size: 0.9375rem;
+}
+
+.trace {
+  margin-top: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 6px 12px;
+  font-size: 0.8125rem;
+}
+
+.trace summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.trace ol {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+}
+
+.trace li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 2px 0;
+}
+
+.trace .status {
+  min-width: 4.5em;
+  color: var(--muted);
+}
+
+.trace li[data-status="done"] .status {
+  color: var(--ok);
+}
+
+.trace li[data-status="running"] .status {
+  color: var(--loop);
+}
+
+.trace li[data-status="failed"] .status,
+.trace li[data-status="review"] .status {
+  color: var(--signal);
+}
+
+.trace .detail {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.trace .ms {
+  margin-left: auto;
+}
+
+.trace .totals {
+  margin: 4px 0 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.composer {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  margin-top: 24px;
+  position: sticky;
+  bottom: 0;
+  background: var(--bg);
+  padding: 12px 0;
+}
+
+.composer label {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+.composer input {
+  font: inherit;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 12px;
+  min-width: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .trace li[data-status="running"] .status::after {
+    content: "…";
+  }
+}
