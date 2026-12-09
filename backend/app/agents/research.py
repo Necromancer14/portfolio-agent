@@ -274,6 +274,7 @@ class ResearchAgent:
         """The checked answer, and whether it may be cached (not after a parse failure).
         Appends retrieve, model and check events to `trace`. Retrieve, model and check run as
         named runnables, so a LangSmith trace shows them as steps."""
+        start = time.perf_counter()
         retrieval: Retrieval = RunnableLambda(self._retriever.retrieve, name="retrieve").invoke(
             question
         )
@@ -284,6 +285,7 @@ class ResearchAgent:
                     "chunk_ids": [c.id for c in retrieval.chunks],
                     "scores": [asdict(s) for s in retrieval.scores],
                     "best_cosine": retrieval.best_cosine,
+                    "ms": round((time.perf_counter() - start) * 1000),
                 },
             )
         )
@@ -317,15 +319,16 @@ class ResearchAgent:
         )
 
         if not isinstance(parsed, Answer):
-            trace.append(
-                TraceEvent("check", {"kept": [], "dropped": [], "error": "unparseable output"})
-            )
+            bad = {"kept": [], "dropped": [], "error": "unparseable output", "ms": 0}
+            trace.append(TraceEvent("check", bad))
             return ABSTAINED, False
+        check_start = time.perf_counter()
         checked: tuple[Answer, TraceEvent] = RunnableLambda(_check, name="check").invoke(
             (parsed, retrieval.chunks)
         )
         answer, event = checked
-        trace.append(event)
+        check_ms = round((time.perf_counter() - check_start) * 1000)
+        trace.append(TraceEvent(event.kind, {**event.data, "ms": check_ms}))
         return answer, True
 
 

@@ -115,6 +115,16 @@ def agent_with(
     return ResearchAgent(retriever=retriever, model=model), model
 
 
+def test_retrieve_and_check_events_carry_ms() -> None:
+    """Module 8: every trace row shows a duration, so retrieve and check are timed too."""
+    agent, _ = agent_with(answer_json([("Alpha was built in 3 weeks.", [ALPHA.id])]))
+    reply = agent.ask("How long did Alpha take?")
+    by_kind = {e.kind: e.data for e in reply.trace}
+    for kind in ("retrieve", "check"):
+        assert isinstance(by_kind[kind]["ms"], int)
+        assert by_kind[kind]["ms"] >= 0
+
+
 def test_abstain_message_links_to_the_portfolio_contact_section() -> None:
     assert CONTACT_URL == "https://necromancer14.github.io/maazmahmoodfazal-portfolio/#contact"
     assert CONTACT_URL in ABSTAIN_MESSAGE
