@@ -5,7 +5,7 @@ Project state for Portfolio Agent. Spec: docs/BUILD_PLAN.md. Update at the end o
 ## Status
 - **Module 0 done** (T0.1 to T0.8 pass; T0.7 checked by Maaz on the deployed UI, which showed backend version `4d5d0ee`).
 - **Module 1 done** (steps 1 to 10; T1.1 to T1.8 and T1.10 pass in the unit suite, T1.9 passes as an `eval` test run locally with real embeddings). Committed on `main` locally, not pushed, so CI has not run the Module 1 tests yet. T1.5 runs when `BLOCKLIST` is set (run locally, passed).
-- **Module 2: code done, evals pending.** T2.1 to T2.8 pass (unit suite 187 passed, ruff and mypy clean). T2.9 to T2.11 are written (`eval` marker) and not run yet: Maaz runs them and checks "0 contradictions" from the printed report. The golden set was reviewed by Maaz before any eval ran. When the evals pass, Module 2 is done; next per CLAUDE.md order: 3.
+- **Module 2 done.** T2.1 to T2.8 pass in the unit suite (187 passed, ruff and mypy clean). Eval run by Maaz: 6/6 pass (T2.9, T2.10, T2.11); Maaz checked the T2.11 report: 0 claims contradict a source. Traces visible in LangSmith. Next per CLAUDE.md order: 3.
 
 ## Deployment
 - UI (Vercel): https://portfolio-agent-wheat.vercel.app
@@ -54,6 +54,8 @@ Project state for Portfolio Agent. Spec: docs/BUILD_PLAN.md. Update at the end o
 - **Tracing**: `langsmith_tracing(settings)` wraps `tracing_v2_enabled` with `langsmith.Client(api_key=...)` and `LANGSMITH_PROJECT`, only when `LANGSMITH_API_KEY` is set. Only eval tests and manual checks use it. The test conftest clears every `LANGSMITH_*`/`LANGCHAIN_*` tracing switch.
 - **Packaging fixed**: `pyproject` finds every `app` subpackage (namespace packages) and ships `app/prompts/*.md`. Checked with `pip install .` in a fresh venv, run from outside `backend/`.
 - **Budget**: model calls are not charged against the daily budget yet; agreed to do it in Module 3.
+- **Finding (Module 2 eval): completeness gap.** Answers are grounded (no contradictions, citations and numbers valid) but the model omits some of the listed expected facts (report lines marked MISSING). Not a Module 2 gate; measure completeness in Module 10.
+- **Finding (Module 2 eval): threshold margin.** The weakest in-scope cosine is 0.5532 against the 0.55 threshold (margin 0.0032), the same value as Module 1's lowest in-scope question. No golden question abstained (T2.11 passed). Re-check whenever the index, labels or fusion change.
 - **Eval review (Maaz)**: T2.9 accepts the 95% claim citing any of the COI write-up chunks, `portfolio-index-html-00/01`, `portfolio-readme-md-01/02`. Industries row: either 5 or 7 accepted as a count (`accepted_numbers`), named industries are what is checked. TELUS row expects "15 minutes to 3" or "3 minutes".
 
 - **Plan change (Module 1, blocklist):** the blocklist removes only the sentence containing a blocked term, applied to the markdown before chunking (`Blocklist.scrub`). A table row, list item, code line, or a sentence that cannot be isolated (no end punctuation) loses the whole line. A term in a heading, `section_path`, path or url drops the whole chunk (`Blocklist.filter`, kept as the safety net, which is what T1.5 relies on). Matching is whole-word, case-insensitive, with optional plural or possessive (`s`, `'s`), and multi-word terms match across whitespace. Terms are referred to by number only, never printed. T1.4 is now: blocked sentence removed, rest kept, no fragment of the term survives. T1.5 is unchanged.
@@ -103,7 +105,7 @@ Indexing, from `backend/` (needs `GEMINI_API_KEY`, `GEMINI_EMBED_MODEL`, `BLOCKL
 - **Module 11 (Neon):** `Budget.charge()` has a race on the first insert of a new UTC day: two processes can both insert the day row and one fails on the primary key. Left as is for Module 0. Add a retry or an upsert when moving to Neon Postgres.
 - **Retrieval labels and chunk ids:** labels name chunk ids, which stay valid until a source is re-pinned or the chunker changes. After a re-pin: rebuild, remap labels by chunk content (not position), rerun `pytest -m eval`. Eval tests for Maaz: T1.9 (`pytest -m eval`). No manual tests in Module 1.
 - **Step 10** needed no new code: `make index` rebuilds, and T1.10 on the committed index (`test_committed_index_matches_its_sources`) runs in CI under `pytest -m "not eval"` and fails with the rebuild message when the index does not match `sources.toml` or `extra.md`.
-- **Module 2 evals**: Maaz runs T2.9 to T2.11 and reports; any in-scope question that abstains is listed with its best cosine (threshold 0.55 stays unless that shows a problem). Budget charging moves to Module 3.
+- **Module 3 carries over**: charge model calls against the daily token budget. **Module 10**: measure answer completeness (expected facts covered), per the Module 2 finding. Threshold margin is thin (0.5532 vs 0.55): watch it.
 - **Labelled eval data, due before Module 10.** Maaz to supply, in this order:
   1. ~~25 factual questions with expected answers~~ drafted from the labels and reviewed: `tests/eval/factual_golden.jsonl`
   2. ~~40 retrieval questions labelled with the expected source chunks~~ done: `tests/eval/retrieval_labels.jsonl` (49: 39 in scope, 10 out of scope; the Nestmed question was dropped, no source mentions it) and `retrieval_labels_holdout.jsonl` (10 in scope). Module 10 merges them into `golden.jsonl`.
