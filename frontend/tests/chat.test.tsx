@@ -1,0 +1,233 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+import Chat from "../components/Chat";
+import { serialize } from "../lib/sse";
+import type { ChatEvent } from "../lib/types";
+
+const encoder = new TextEncoder();
+
+// A response whose body the test feeds by hand, so it can look at the page between events.
+function controlledResponse() {
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const body = new ReadableStream<Uint8Array>({
+    start(c) {
+      controller = c;
+    },
+  });
+  return {
+    response: new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } }),
+    send: (events: ChatEvent[]) => controller.enqueue(encoder.encode(serialize(events))),
+    close: () => controller.close(),
+  };
+}
+
+const ROUTE: ChatEvent = { event: "route", route: "research", by: "model" };
+const FINAL: ChatEvent = { event: "final", status: "answered", tokens: 132, cost_usd: 0, ms: 840 };
+
+beforeEach(() => {
+  vi.stubGlobal("crypto", { randomUUID: () => "00000000-0000-4000-8000-000000000001" });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+async function ask(question: string) {
+  fireEvent.change(screen.getByRole("textbox", { name: /ask/i }), { target: { value: question } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /^ask$/i }));
+  });
+}
+
+// T8.2: token events grow the answer in order.
+test("T8.2 token events append to the answer in order", async () => {
+  const stream = controlledResponse();
+  render(<Chat apiUrl="http://api.test" fetchFn={vi.fn().mockResolvedValue(stream.response)} />);
+  await ask("What did he build at TELUS?");
+
+  await act(async () => stream.send([ROUTE, { event: "token", text: "He built " }]));
+  await waitFor(() => expect(screen.getByTestId("answer").textContent).toBe("He built "));
+
+  await act(async () => stream.send([{ event: "token", text: "a call-routing assistant." }]));
+  await waitFor(() =>
+    expect(screen.getByTestId("answer").textContent).toBe("He built a call-routing assistant."),
+  );
+  await act(async () => {
+    stream.send([FINAL]);
+    stream.close();
+  });
+});
+
+test("the question is sent with a session id kept for the whole page life", async () => {
+  const fetchFn = vi
+    .fn()
+    .mockImplementation(async () => {
+      const s = controlledResponse();
+      s.send([ROUTE, FINAL]);
+      s.close();
+      return s.response;
+    });
+  render(<Chat apiUrl="http://api.test" fetchFn={fetchFn} />);
+  await ask("First?");
+  await waitFor(() => expect(screen.getByRole("button", { name: /^ask$/i })).toBeTruthy());
+  await ask("Second?");
+  const bodies = fetchFn.mock.calls.map(([, init]) => JSON.parse(init.body as string));
+  expect(fetchFn.mock.calls[0][0]).toBe("http://api.test/chat");
+  expect(bodies).toEqual([
+    { session_id: "00000000-0000-4000-8000-000000000001", question: "First?" },
+    { session_id: "00000000-0000-4000-8000-000000000001", question: "Second?" },
+  ]);
+});
+
+// T8.3: step events render trace rows with status and ms.
+test("T8.3 step events render trace rows with status and ms", async () => {
+  const stream = controlledResponse();
+  render(<Chat apiUrl="http://api.test" fetchFn={vi.fn().mockResolvedValue(stream.response)} />);
+  await ask("What did he build at TELUS?");
+
+  await act(async () =>
+    stream.send([
+      ROUTE,
+      { event: "step", name: "research", status: "running", ms: null, detail: null },
+      { event: "step", name: "retrieve", status: "done", ms: 12, detail: "3 chunk(s)" },
+    ]),
+  );
+  const retrieve = await screen.findByTestId("step-retrieve");
+  expect(retrieve.getAttribute("data-status")).toBe("done");
+  expect(retrieve.textContent).toContain("12 ms");
+  expect(screen.getByTestId("step-research").getAttribute("data-status")).toBe("running");
+  expect(screen.getByTestId("step-route").textContent).toMatch(/research/);
+
+  // the same step later turns done: one row, not two
+  await act(async () =>
+    stream.send([{ event: "step", name: "research", status: "done", ms: 700, detail: null }]),
+  );
+  await waitFor(() =>
+    expect(screen.getByTestId("step-research").getAttribute("data-status")).toBe("done"),
+  );
+  expect(screen.getAllByTestId("step-research")).toHaveLength(1);
+  await act(async () => {
+    stream.send([FINAL]);
+    stream.close();
+  });
+  const totals = await screen.findByTestId("trace-totals");
+  expect(totals.textContent).toContain("132");
+  expect(totals.textContent).toContain("840 ms");
+});
+
+test("citations render as numbered links", async () => {
+  const stream = controlledResponse();
+  render(<Chat apiUrl="http://api.test" fetchFn={vi.fn().mockResolvedValue(stream.response)} />);
+  await ask("What did he build at TELUS?");
+  await act(async () => {
+    stream.send([
+      ROUTE,
+      { event: "token", text: "Answer." },
+      { event: "citations", citations: [{ n: 1, title: "Experience > TELUS", url: "https://x.test/t" }] },
+      FINAL,
+    ]);
+    stream.close();
+  });
+  const link = await screen.findByRole("link", { name: /Experience > TELUS/ });
+  expect(link.getAttribute("href")).toBe("https://x.test/t");
+  expect(link.textContent).toMatch(/1/);
+});
+
+// T8.4: error event gives a friendly message and a retry button.
+test("T8.4 error event shows a friendly message and a retry button that asks again", async () => {
+  const first = controlledResponse();
+  const second = controlledResponse();
+  const fetchFn = vi.fn().mockResolvedValueOnce(first.response).mockResolvedValueOnce(second.response);
+  render(<Chat apiUrl="http://api.test" fetchFn={fetchFn} />);
+  await ask("What did he build at TELUS?");
+  await act(async () => {
+    first.send([
+      ROUTE,
+      { event: "error", code: "model_unavailable", message: "Please try again in a moment." },
+    ]);
+    first.close();
+  });
+  expect((await screen.findByRole("alert")).textContent).toContain("Please try again");
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /retry/i }));
+  });
+  expect(fetchFn).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(fetchFn.mock.calls[1][1].body as string).question).toBe(
+    "What did he build at TELUS?",
+  );
+  await act(async () => {
+    second.send([ROUTE, { event: "token", text: "Fine." }, FINAL]);
+    second.close();
+  });
+  await waitFor(() => expect(screen.getByTestId("answer").textContent).toBe("Fine."));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("T8.4 a network failure also shows the friendly message", async () => {
+  const fetchFn = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+  render(<Chat apiUrl="http://api.test" fetchFn={fetchFn} />);
+  await ask("Anything?");
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).not.toContain("Failed to fetch");
+  expect(screen.getByRole("button", { name: /retry/i })).toBeTruthy();
+});
+
+// T8.5: unmount during a stream aborts the request, no state update warning.
+test("T8.5 unmount during a stream aborts the request and warns about nothing", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  const stream = controlledResponse();
+  const fetchFn = vi.fn().mockResolvedValue(stream.response);
+  const { unmount } = render(<Chat apiUrl="http://api.test" fetchFn={fetchFn} />);
+  await ask("What did he build at TELUS?");
+  await act(async () => stream.send([ROUTE, { event: "token", text: "Partial " }]));
+  await waitFor(() => expect(screen.getByTestId("answer").textContent).toBe("Partial "));
+
+  const signal = fetchFn.mock.calls[0][1].signal as AbortSignal;
+  expect(signal.aborted).toBe(false);
+  unmount();
+  expect(signal.aborted).toBe(true);
+
+  // the server keeps talking after the page is gone: nothing may blow up or warn
+  try {
+    stream.send([{ event: "token", text: "late" }]);
+    stream.close();
+  } catch {
+    // the aborted reader may already have cancelled the stream
+  }
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(errors).not.toHaveBeenCalled();
+});
+
+test("the input is disabled while streaming and enabled again after final", async () => {
+  const stream = controlledResponse();
+  render(<Chat apiUrl="http://api.test" fetchFn={vi.fn().mockResolvedValue(stream.response)} />);
+  await ask("Hello?");
+  const input = screen.getByRole("textbox", { name: /ask/i }) as HTMLInputElement;
+  expect(input.disabled).toBe(true);
+  await act(async () => {
+    stream.send([ROUTE, { event: "token", text: "Hi." }, FINAL]);
+    stream.close();
+  });
+  await waitFor(() => expect(input.disabled).toBe(false));
+});
+
+test("starter questions: one per specialist, clicking one asks it", async () => {
+  const stream = controlledResponse();
+  const fetchFn = vi.fn().mockResolvedValue(stream.response);
+  render(<Chat apiUrl="http://api.test" fetchFn={fetchFn} />);
+  const starters = within(screen.getByRole("group", { name: /try asking/i })).getAllByRole("button");
+  expect(starters).toHaveLength(5);
+  const label = starters[0].textContent ?? "";
+  await act(async () => {
+    fireEvent.click(starters[0]);
+  });
+  expect(JSON.parse(fetchFn.mock.calls[0][1].body as string).question).toBe(label);
+  await act(async () => {
+    stream.send([ROUTE, FINAL]);
+    stream.close();
+  });
+});
