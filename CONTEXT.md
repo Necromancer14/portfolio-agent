@@ -7,7 +7,7 @@ Project state for Portfolio Agent. Spec: docs/BUILD_PLAN.md. Update at the end o
 - **Module 1 done** (steps 1 to 10; T1.1 to T1.8 and T1.10 pass in the unit suite, T1.9 passes as an `eval` test run locally with real embeddings). Committed on `main` locally, not pushed, so CI has not run the Module 1 tests yet. T1.5 runs when `BLOCKLIST` is set (run locally, passed).
 - **Module 2 done.** T2.1 to T2.8 pass in the unit suite (187 passed, ruff and mypy clean). Eval run by Maaz: 6/6 pass (T2.9, T2.10, T2.11); Maaz checked the T2.11 report: 0 claims contradict a source. Traces visible in LangSmith.
 - **Module 3 done.** T3.1 to T3.8 and T3.10 to T3.12 pass (246 passed, 2 skipped; ruff and mypy clean). T3.9 eval run by Maaz: 29/30 correct (96.7%), 0 errors, 19/30 by rule (63%). One miss: r06 "What happens when an invoice has a changed bank account number?" routed to invoice instead of research (re-check in Module 6).
-- **Module 8 (steps 1-3, 5-7) done.** Step 4 (job-match table, meeting form) is Module 8b. Backend 267 passed, 2 skipped (ruff, mypy clean); frontend 27 vitest tests, T0.8 bundle test, eslint, tsc clean; Playwright T8.7 and T8.8 pass against the fake backend. T8.9 is manual (below). Committed on `main`, not pushed, so CI has not run the new `test:e2e` step yet. Next per CLAUDE.md order: 9.
+- **Module 8 (steps 1-3, 5-7) done.** Step 4 (job-match table, meeting form) is Module 8b. Backend 267 passed, 2 skipped (ruff, mypy clean); frontend 27 vitest tests, T0.8 bundle test, eslint, tsc clean; Playwright T8.7 and T8.8 pass against the fake backend. T8.9 manual check passed (Maaz, see Open items). Next per CLAUDE.md order: 9.
 
 ## Deployment
 - UI (Vercel): https://portfolio-agent-wheat.vercel.app
@@ -140,7 +140,12 @@ Indexing, from `backend/` (needs `GEMINI_API_KEY`, `GEMINI_EMBED_MODEL`, `BLOCKL
 
 ## Open items
 - **Module 6: re-check routing miss r06** (T3.9): the model router sent "What happens when an invoice has a changed bank account number?" to invoice (the demo) instead of research (how Invoice Desk behaves). When the invoice agent is real, check this question and similar "how does Invoice Desk handle X" questions; adjust the invoice description in agents.yaml or the router prompt if needed, then rerun T3.9.
-- **Manual tests for Maaz (Module 8):**
+- **T8.9 result (Maaz, deployed site): passed** at desktop and iPhone width in dark mode, with research, abstain, refuse and all 4 stubs. **Light mode was not checked, and the page has no light-mode toggle** (only `data-theme="light"` set by hand in dev tools), so T8.9's "dark and light" is half done; add a toggle or check light by hand before release.
+- **Findings from T8.9, for Module 10:**
+  1. **Router latency.** The model router takes 0.5 to 7.2 s per question and often takes longer than the answer itself. In Module 10 decide, with numbers (rule share and latency on real traffic, T3.9 accuracy), whether "no rule match = research" should replace the model router. That is a plan change and needs Maaz's approval.
+  2. **Choppy answers.** Answers read as separate sentences ("He holds... He holds..."), because the text is the claims joined one after another. Polish the wording in Module 10 (prompt or a join step), keeping claims separate in the data so each keeps its own citation.
+  3. **Production LangSmith tracing stays off** until the Module 9 redactor exists (T9.5, T9.6); only evals and manual checks trace, as now.
+- **Manual tests for Maaz (Module 8, done above except light mode):**
   - **T8.9** phone width, dark and light: open the UI (`npm run dev` with the backend running, or the Vercel URL after deploy); no horizontal scroll at about 375 px; the trace is readable; for light mode set `data-theme="light"` on `<html>` in dev tools (no toggle yet).
   - **Real end-to-end smoke** (real Gemini calls, not run by me): start the backend (`uvicorn`, needs `backend/.env`), `npm run dev`, click each of the five starters; check the route row, steps with ms, streamed answer, citation links, totals. Force a 503 or a bad `GEMINI_API_KEY` to see the friendly error and the Retry button.
   - **Render**: no new env vars. `ALLOWED_ORIGINS` already allows POST.
