@@ -46,3 +46,12 @@ class CorsSettings(BaseSettings):
     @property
     def origins(self) -> list[str]:
         return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]
+
+
+class BlocklistSettings(BaseSettings):
+    """Terms that must never enter the index. Separate from Settings: only indexing needs it,
+    and it must not be required for app startup. Held as a secret so it never shows in a repr."""
+
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    blocklist: SecretStr = SecretStr("")  # comma-separated

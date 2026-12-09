@@ -19,6 +19,8 @@ jobs:
       - run: ruff check .
       - run: mypy
       - run: pytest -m "not eval"
+        env:
+          BLOCKLIST: ${{ secrets.BLOCKLIST }}
 
   frontend:
     runs-on: ubuntu-latest
