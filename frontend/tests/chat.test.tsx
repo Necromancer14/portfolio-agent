@@ -2,28 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import Chat from "../components/Chat";
-import { serialize } from "../lib/sse";
-import type { ChatEvent } from "../lib/types";
-
-const encoder = new TextEncoder();
-
-// A response whose body the test feeds by hand, so it can look at the page between events.
-function controlledResponse() {
-  let controller!: ReadableStreamDefaultController<Uint8Array>;
-  const body = new ReadableStream<Uint8Array>({
-    start(c) {
-      controller = c;
-    },
-  });
-  return {
-    response: new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } }),
-    send: (events: ChatEvent[]) => controller.enqueue(encoder.encode(serialize(events))),
-    close: () => controller.close(),
-  };
-}
-
-const ROUTE: ChatEvent = { event: "route", route: "research", by: "model" };
-const FINAL: ChatEvent = { event: "final", status: "answered", tokens: 132, cost_usd: 0, ms: 840 };
+import { FINAL, ROUTE, controlledResponse } from "./stream-helpers";
 
 beforeEach(() => {
   vi.stubGlobal("crypto", { randomUUID: () => "00000000-0000-4000-8000-000000000001" });
