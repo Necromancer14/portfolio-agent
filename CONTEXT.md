@@ -120,6 +120,7 @@ Indexing, from `backend/` (needs `GEMINI_API_KEY`, `GEMINI_EMBED_MODEL`, `BLOCKL
 ## Open items
 - **Module 3 T3.9 eval**: Maaz to run it (accuracy >= 95%, rule share >= 60% on the set) and check the LangSmith trace; then Module 3 is done.
 - **Module 8**: `/chat` calls `run_turn(app.state.graph, session_id, question)`; add `AGENTS_PATH`/`CHECKPOINT_PATH` on Render only if non-default.
+- **Model errors (seen in the T3.9 eval):** Gemini returned 503 "high demand". Router and model errors currently propagate out of `run_turn` (no handling in the graph). Module 8 must map them to the error event (friendly message + retry); Module 11 adds the Groq fallback (T11.1).
 - **Unexplained vitest failure (Module 0 step 6):** once, running the full frontend suite right after the T0.8 leak check, both test files failed with "no tests"; the error was not captured and two later runs passed. If it happens again, capture the full error output.
 - **Module 11 (Neon):** `Budget.charge()` has a race on the first insert of a new UTC day: two processes can both insert the day row and one fails on the primary key. Left as is for Module 0. Add a retry or an upsert when moving to Neon Postgres.
 - **Retrieval labels and chunk ids:** labels name chunk ids, which stay valid until a source is re-pinned or the chunker changes. After a re-pin: rebuild, remap labels by chunk content (not position), rerun `pytest -m eval`. Eval tests for Maaz: T1.9 (`pytest -m eval`). No manual tests in Module 1.
