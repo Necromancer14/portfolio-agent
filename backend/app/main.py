@@ -1,12 +1,18 @@
 import os
+import sqlite3
 import subprocess
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import create_engine
 
+from app.agents.research import AnswerCache, ResearchAgent, gemini_chat_model, index_version
 from app.config import CorsSettings, load_settings
+from app.retrieval.fuse import Retriever
+from app.retrieval.vectors import GeminiEmbedder
 
 
 def get_version() -> str:
@@ -33,8 +39,32 @@ def get_version() -> str:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    app.state.settings = load_settings()  # refuses to start if a required key is missing
-    yield
+    settings = load_settings()  # refuses to start if a required key is missing
+    app.state.settings = settings
+    path = Path(settings.index_path)
+    if not path.is_file():
+        raise RuntimeError(f"Index not found at {path} (set INDEX_PATH or run the indexer)")
+    con = sqlite3.connect(f"file:{path.resolve().as_posix()}?mode=ro", uri=True,
+                          check_same_thread=False)
+    engine = create_engine(settings.database_url)
+    try:
+        embedder = GeminiEmbedder(
+            settings.gemini_api_key.get_secret_value(), settings.gemini_embed_model
+        )
+        # Loads every vector once; raises VectorIndexMismatch if GEMINI_EMBED_MODEL differs
+        # from the model the index was built with.
+        retriever = Retriever(con, embedder, max_chunks=settings.max_chunks)
+        app.state.index_version = index_version(con)
+        app.state.research = ResearchAgent(
+            retriever,
+            gemini_chat_model(settings),
+            cache=AnswerCache(engine),
+            index_version=app.state.index_version,
+        )
+        yield
+    finally:
+        con.close()
+        engine.dispose()
 
 
 def create_app() -> FastAPI:

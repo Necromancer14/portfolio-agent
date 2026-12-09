@@ -177,11 +177,8 @@ def test_index_settings_need_key_and_model(monkeypatch: pytest.MonkeyPatch) -> N
     assert isinstance(s, IndexSettings)
 
 
-def test_app_startup_does_not_need_the_embed_model(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.config import load_settings
-
-    monkeypatch.delenv("GEMINI_EMBED_MODEL", raising=False)
-    assert load_settings().gemini_model == "test-model"
+# Module 2 made GEMINI_EMBED_MODEL required at app startup (query embeddings run on the
+# server): see test_config.py::test_startup_fails_naming_missing_gemini_embed_model.
 
 
 # chunk export for labelling

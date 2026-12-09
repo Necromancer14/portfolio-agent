@@ -1,10 +1,15 @@
 from typing import Any
 
 from langchain_core.callbacks import CallbackManagerForLLMRun
+from langchain_core.language_models import LanguageModelInput
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
-from pydantic import BaseModel
+from langchain_core.runnables import Runnable, RunnableLambda
+from pydantic import BaseModel, ValidationError
+
+from app.retrieval.chunk import Chunk
+from app.retrieval.fuse import Retrieval
 
 
 class FakeReply(BaseModel):
@@ -45,6 +50,51 @@ class FakeChatModel(BaseChatModel):
             },
         )
         return ChatResult(generations=[ChatGeneration(message=message)])
+
+    def with_structured_output(
+        self,
+        schema: dict[str, Any] | type,
+        *,
+        include_raw: bool = False,
+        **kwargs: Any,
+    ) -> Runnable[LanguageModelInput, dict[str, Any] | BaseModel]:
+        """Parse the scripted reply text as JSON into `schema`. With include_raw, return the
+        dict langchain-core returns: {"raw": AIMessage, "parsed": model | None,
+        "parsing_error": exception | None}."""
+        if not (isinstance(schema, type) and issubclass(schema, BaseModel)):
+            raise TypeError("FakeChatModel structured output takes a Pydantic model class")
+        model_cls = schema
+
+        def run(messages: LanguageModelInput) -> dict[str, Any] | BaseModel:
+            raw = self.invoke(messages)
+            try:
+                parsed: BaseModel | None = model_cls.model_validate_json(str(raw.content))
+                error: Exception | None = None
+            except ValidationError as exc:
+                if not include_raw:
+                    raise
+                parsed, error = None, exc
+            if include_raw:
+                return {"raw": raw, "parsed": parsed, "parsing_error": error}
+            assert parsed is not None
+            return parsed
+
+        return RunnableLambda(run)
+
+
+class FakeRetriever:
+    """Returns the same chunks for every question and counts calls. No index, no network."""
+
+    def __init__(self, chunks: list[Chunk], best_cosine: float = 0.9) -> None:
+        self.chunks = chunks
+        self.best_cosine = best_cosine
+        self.calls: list[str] = []
+
+    def retrieve(self, question: str) -> Retrieval:
+        self.calls.append(question)
+        if not self.chunks:
+            return Retrieval([], 0.0)
+        return Retrieval(list(self.chunks), self.best_cosine)
 
 
 class FakeEmbedder:

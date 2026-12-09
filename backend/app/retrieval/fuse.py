@@ -2,7 +2,7 @@
 fusion, then a relevance gate on the best result's cosine similarity."""
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.retrieval import bm25, vectors
 from app.retrieval.bm25 import Hit
@@ -44,9 +44,17 @@ def fuse(
 
 
 @dataclass(frozen=True)
+class ChunkScore:
+    chunk_id: str
+    fused: float  # reciprocal rank fusion score
+    cosine: float  # cosine similarity to the question
+
+
+@dataclass(frozen=True)
 class Retrieval:
     chunks: list[Chunk]  # best first; empty means abstain
     best_cosine: float  # cosine similarity of the best fused chunk (0.0 if none)
+    scores: list[ChunkScore] = field(default_factory=list)  # one per chunk, same order
 
 
 class Retriever:
@@ -91,4 +99,8 @@ class Retriever:
         best = vectors.cosine(query, self._vectors[fused[0][0]])
         if best < self._threshold:
             return Retrieval([], best)
-        return Retrieval(self._load([cid for cid, _ in fused]), best)
+        scores = [
+            ChunkScore(cid, fused_score, vectors.cosine(query, self._vectors[cid]))
+            for cid, fused_score in fused
+        ]
+        return Retrieval(self._load([cid for cid, _ in fused]), best, scores)

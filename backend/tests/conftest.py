@@ -1,6 +1,33 @@
+import sqlite3
 from pathlib import Path
 
 import pytest
+
+# Environment switches that turn LangSmith tracing on by themselves (langsmith reads the
+# LANGSMITH_ and LANGCHAIN_ forms). Unit and integration tests never trace.
+TRACING_SWITCHES = [
+    f"{prefix}_{name}"
+    for prefix in ("LANGSMITH", "LANGCHAIN")
+    for name in ("TRACING", "TRACING_V2", "API_KEY", "PROJECT")
+]
+
+# App startup opens the committed index (read-only, no network). Tests run from an empty temp
+# dir, so point INDEX_PATH at it, with the embedding model it was built with.
+COMMITTED_INDEX = Path(__file__).resolve().parents[1] / "content" / "index.sqlite"
+
+
+def _committed_embed_model() -> str:
+    if not COMMITTED_INDEX.is_file():
+        return "test-embed"  # startup tests then fail naming the missing index
+    con = sqlite3.connect(f"file:{COMMITTED_INDEX.as_posix()}?mode=ro", uri=True)
+    try:
+        row = con.execute("select value from meta where key = 'embed_model'").fetchone()
+    finally:
+        con.close()
+    return str(row[0]) if row else "test-embed"
+
+
+COMMITTED_EMBED_MODEL = _committed_embed_model()
 
 
 @pytest.fixture(autouse=True)
@@ -9,4 +36,8 @@ def required_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     monkeypatch.setenv("GEMINI_MODEL", "test-model")
+    monkeypatch.setenv("GEMINI_EMBED_MODEL", COMMITTED_EMBED_MODEL)
     monkeypatch.setenv("DAILY_TOKEN_BUDGET", "1000")
+    monkeypatch.setenv("INDEX_PATH", str(COMMITTED_INDEX))
+    for name in TRACING_SWITCHES:
+        monkeypatch.delenv(name, raising=False)
