@@ -8,17 +8,27 @@ characters with upper case, lower case and a digit and no hyphen, so hyphenated 
 lowercase hex hashes survive.
 """
 
+import logging
 import re
-from collections.abc import Callable, Iterable
-from typing import Any
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any, Protocol
 
 import requests
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.tracers.langchain import LangChainTracer
 from langsmith import Client
+from sqlalchemy import Engine, Integer, String
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
+from app.budget import utc_now
 from app.config import Settings
 from app.retrieval.blocklist import Blocklist, parse_terms
+
+if TYPE_CHECKING:
+    from app.graph.harness import Rule
+
+logger = logging.getLogger(__name__)
 
 KEY_MASK = "[key]"
 EMAIL_MASK = "[email]"
@@ -98,6 +108,100 @@ def redacting_client(
         session=session,
         **kwargs,
     )
+
+
+class _TraceBase(DeclarativeBase):
+    pass
+
+
+class TraceDay(_TraceBase):
+    """Traced turns per UTC day."""
+
+    __tablename__ = "trace_days"
+
+    day: Mapped[str] = mapped_column(String, primary_key=True)  # ISO date, UTC
+    count: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class TraceCounter:
+    """TRACE_DAILY_CAP: at most `cap` traced turns per UTC day. take() claims one slot, or
+    returns False (and counts nothing) when the day's cap is reached."""
+
+    def __init__(
+        self, engine: Engine, cap: int, clock: Callable[[], datetime] = utc_now
+    ) -> None:
+        self._engine = engine
+        self._cap = cap
+        self._clock = clock
+        _TraceBase.metadata.create_all(engine)
+
+    def _today(self) -> str:
+        return self._clock().astimezone(UTC).date().isoformat()
+
+    def used_today(self) -> int:
+        with Session(self._engine) as session:
+            row = session.get(TraceDay, self._today())
+            return 0 if row is None else row.count
+
+    def take(self) -> bool:
+        day = self._today()
+        with Session(self._engine) as session, session.begin():
+            row = session.get(TraceDay, day)
+            if row is None:
+                row = TraceDay(day=day, count=0)
+                session.add(row)
+            if row.count >= self._cap:
+                return False
+            row.count += 1
+            return True
+
+
+class _AgentLike(Protocol):
+    @property
+    def handler(self) -> str: ...
+
+
+class _ConfigLike(Protocol):
+    @property
+    def agents(self) -> Mapping[str, _AgentLike]: ...
+
+
+def untraced_routes(config: _ConfigLike) -> set[str]:
+    """Routes that make no model call: stubs (fixed text) and the refuse node."""
+    return {name for name, agent in config.agents.items() if agent.handler == "stub"} | {
+        "refuse"
+    }
+
+
+class TraceGate:
+    """Decides per /chat turn whether it is traced. Not traced: no LANGSMITH_API_KEY; a
+    question whose routing rule sends it to a route with no model call; or the day's
+    TRACE_DAILY_CAP is reached (the turn still runs). Off-limits refusals never reach it.
+    Cache hits are still traced: whether the cache answers is known only during the run."""
+
+    def __init__(
+        self,
+        callbacks: list[BaseCallbackHandler],
+        rules: "Sequence[Rule]",
+        untraced: set[str],
+        counter: TraceCounter,
+    ) -> None:
+        self.callbacks = callbacks
+        self._rules = list(rules)
+        self._untraced = untraced
+        self.counter = counter
+
+    def callbacks_for(self, question: str) -> list[BaseCallbackHandler]:
+        if not self.callbacks:
+            return []
+        from app.graph.supervisor import match_rule  # lazy: supervisor imports this module
+
+        if match_rule(question, self._rules) in self._untraced:
+            return []
+        if not self.counter.take():
+            logger.info("trace cap reached: turn not traced")
+            return []
+        return self.callbacks
 
 
 def trace_callbacks(

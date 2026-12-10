@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pytest
 
+from app.config import Settings
+
 # Environment switches that turn LangSmith tracing on by themselves (langsmith reads the
 # LANGSMITH_ and LANGCHAIN_ forms). Unit and integration tests never trace.
 TRACING_SWITCHES = [
@@ -14,7 +16,8 @@ TRACING_SWITCHES = [
 
 # App startup opens the committed index (read-only, no network). Tests run from an empty temp
 # dir, so point INDEX_PATH at it, with the embedding model it was built with.
-COMMITTED_INDEX = Path(__file__).resolve().parents[1] / "content" / "index.sqlite"
+BACKEND = Path(__file__).resolve().parents[1]
+COMMITTED_INDEX = BACKEND / "content" / "index.sqlite"
 
 
 def _committed_embed_model() -> str:
@@ -47,6 +50,22 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         action="store_true",
         help="rewrite frontend/lib/events.schema.json from app/api/events.py (T8.6)",
     )
+    # Not "--trace": pytest's own --trace (debugger at test start) already has that name.
+    parser.addoption(
+        TRACE_OPTION,
+        action="store_true",
+        help="eval tests send LangSmith traces (off by default, to save the trace budget)",
+    )
+
+
+TRACE_OPTION = "--langsmith-trace"
+
+
+def eval_settings(trace: bool) -> Settings:
+    """Settings for eval tests from backend/.env (or the environment). Without
+    --langsmith-trace the LangSmith key is dropped, so nothing is traced."""
+    settings = Settings(_env_file=BACKEND / ".env")  # type: ignore[call-arg]
+    return settings if trace else settings.model_copy(update={"langsmith_api_key": None})
 
 
 @pytest.fixture(autouse=True)

@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 import yaml
 from fastapi.testclient import TestClient
+from google.genai.errors import ServerError
 from langchain_core.messages import SystemMessage
 
 from app.agents.research import ABSTAIN_MESSAGE
@@ -172,6 +173,34 @@ def test_jobmatch_answer_stating_his_salary_is_refused(tmp_path: Path) -> None:
     assert "".join(d["text"] for n, d in events if n == "token") == TOPIC_REFUSAL
     assert "20,000" not in json.dumps(events)
     assert events[-1][1]["status"] == "refused"
+
+
+class ProviderDown(FakeChatModel):
+    """Fails the way langchain-google-genai does: its own error, raised from genai's."""
+
+    def _generate(self, *args: Any, **kwargs: Any) -> Any:
+        cause = ServerError(503, {"error": {"code": 503, "status": "UNAVAILABLE",
+                                            "message": "high demand"}})
+        raise RuntimeError("wrapped provider failure") from cause
+
+
+def test_chat_failure_logs_the_provider_status_code(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.ERROR, logger="app.api.chat"):
+        response = post(TestClient(make_chat_app(ProviderDown(script=[]), [])), "Tell me more")
+    assert parse_sse(response.text)[-1][1]["code"] == "model_unavailable"
+    (record,) = [r for r in caplog.records if r.getMessage().startswith("chat failed")]
+    assert "RuntimeError" in record.getMessage() and "provider status 503" in record.getMessage()
+    assert record.provider_status == 503  # type: ignore[attr-defined]  # read by the T9.9 eval
+    assert "high demand" not in record.getMessage()
+
+
+def test_chat_failure_without_a_provider_status_logs_none(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.ERROR, logger="app.api.chat"):
+        post(TestClient(make_chat_app(FakeChatModel(script=[]), [])), "Tell me more")
+    (record,) = [r for r in caplog.records if r.getMessage().startswith("chat failed")]
+    assert record.provider_status is None  # type: ignore[attr-defined]
 
 
 def test_injection_phrase_is_logged_by_name_only(caplog: pytest.LogCaptureFixture) -> None:

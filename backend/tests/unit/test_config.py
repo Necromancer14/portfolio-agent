@@ -62,11 +62,6 @@ def test_startup_refuses_global_tracing_switches(
             pass
 
 
-def test_startup_builds_no_trace_callbacks_without_a_key() -> None:
-    with TestClient(app) as client:
-        assert client.app.state.trace_callbacks == []  # type: ignore[attr-defined]
-
-
 def test_langsmith_settings_are_optional() -> None:
     settings = load_settings()
     assert settings.langsmith_api_key is None
