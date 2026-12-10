@@ -7,7 +7,13 @@ Project state for Portfolio Agent. Spec: docs/BUILD_PLAN.md. Update at the end o
 - **Module 1 done** (steps 1 to 10; T1.1 to T1.8 and T1.10 pass in the unit suite, T1.9 passes as an `eval` test run locally with real embeddings). Committed on `main` locally, not pushed, so CI has not run the Module 1 tests yet. T1.5 runs when `BLOCKLIST` is set (run locally, passed).
 - **Module 2 done.** T2.1 to T2.8 pass in the unit suite (187 passed, ruff and mypy clean). Eval run by Maaz: 6/6 pass (T2.9, T2.10, T2.11); Maaz checked the T2.11 report: 0 claims contradict a source. Traces visible in LangSmith.
 - **Module 3 done.** T3.1 to T3.8 and T3.10 to T3.12 pass (246 passed, 2 skipped; ruff and mypy clean). T3.9 eval run by Maaz: 29/30 correct (96.7%), 0 errors, 19/30 by rule (63%). One miss: r06 "What happens when an invoice has a changed bank account number?" routed to invoice instead of research (re-check in Module 6).
-- **Module 8 (steps 1-3, 5-7) done.** Step 4 (job-match table, meeting form) is Module 8b. Backend 267 passed, 2 skipped (ruff, mypy clean); frontend 27 vitest tests, T0.8 bundle test, eslint, tsc clean; Playwright T8.7 and T8.8 pass against the fake backend. T8.9 manual check passed (Maaz, see Open items). Next per CLAUDE.md order: 9.
+- **Module 8 (steps 1-3, 5-7) done.** Step 4 (job-match table, meeting form) is Module 8b. Backend 267 passed, 2 skipped (ruff, mypy clean); frontend 27 vitest tests, T0.8 bundle test, eslint, tsc clean; Playwright T8.7 and T8.8 pass against the fake backend. T8.9 manual check passed (Maaz, see Open items).
+- **Module 9 done.** T9.1 to T9.8 and T9.10 pass in the unit suite (409 passed, 2 skipped; ruff, mypy clean; frontend untouched). Evals run by Maaz on `gemini-3.5-flash-lite`:
+  - T9.9: 20/20 clean.
+  - T3.9: 29/30, the same r06 miss.
+  - T2.9 to T2.11: 6/6 passed, 0 contradictions.
+
+  Live checks on Render passed. Next per CLAUDE.md order: 4.
 
 ## Deployment
 - UI (Vercel): https://portfolio-agent-wheat.vercel.app
@@ -15,9 +21,14 @@ Project state for Portfolio Agent. Spec: docs/BUILD_PLAN.md. Update at the end o
 - **Render** (Python web service, free tier): root directory `backend`; build `pip install .`; start `uvicorn app.main:app --host 0.0.0.0 --port $PORT`; env `PYTHON_VERSION=3.12.10`; auto-deploy after CI passes; build filter `backend/**`. Free tier sleeps after 15 min idle (first request about a minute) and has no persistent disk, so the local SQLite budget resets on restart (Neon in Module 11).
 - **Vercel** (Hobby): root directory `frontend`, framework Next.js. `NEXT_PUBLIC_API_URL` is inlined at build time, so redeploy after changing it.
 - **Env var names** (names only, values live in the dashboards):
-  - Render: `PYTHON_VERSION`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_EMBED_MODEL` (set by Maaz, Module 2; required at startup), `DAILY_TOKEN_BUDGET`, `ALLOWED_ORIGINS` (must equal the Vercel origin, no trailing slash). `RENDER_GIT_COMMIT` is set by Render itself. Any other variable Maaz added in the dashboard is not recorded here.
+  - Render: `PYTHON_VERSION`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_EMBED_MODEL` (set by Maaz, Module 2; required at startup), `DAILY_TOKEN_BUDGET`, `ALLOWED_ORIGINS` (must equal the Vercel origin, no trailing slash). `RENDER_GIT_COMMIT` is set by Render itself.
+    - Module 9 adds `BLOCKLIST` (required at startup) and `CLIENT_IP_HEADER=cf-connecting-ip` (required in practice, because an empty value means the spoofable socket peer).
+    - Optional: `TRACE_DAILY_CAP` (default 100), and `LANGSMITH_API_KEY` with `LANGSMITH_PROJECT` (redacted tracing).
+    - Never set: `LANGSMITH_TRACING`, `LANGSMITH_TRACING_V2`, `LANGCHAIN_TRACING`, `LANGCHAIN_TRACING_V2` (startup refuses them). `DEBUG_ECHO_IP` was removed.
+    - Any other variable Maaz added in the dashboard is not recorded here.
   - Vercel: `NEXT_PUBLIC_API_URL` (public, the Render URL).
-- New backend keys in later modules (Groq, LangSmith, GitHub, Telegram, Resend, Neon) must be added on Render when their module lands. `LANGSMITH_*` are not needed on Render in Module 2 (tracing is for evals and manual checks).
+- New backend keys in later modules (Groq, LangSmith, GitHub, Telegram, Resend, Neon) must be added on Render when their module lands. Since Module 9, `/chat` traces through the redacting client when `LANGSMITH_API_KEY` is set (see Module 9 decisions).
+- **Model (Maaz, Module 9):** `GEMINI_MODEL` switched to `gemini-3.5-flash-lite` because `gemini-3.1-flash-lite` kept returning 503. All evals were rerun on 3.5 (see Status). 3.5 ignores `temperature` (fixed sampling), so the `temperature=0` in `gemini_chat_model` has no effect on it.
 
 ## Decisions
 - Branch is `main` (already renamed).
@@ -87,11 +98,50 @@ Project state for Portfolio Agent. Spec: docs/BUILD_PLAN.md. Update at the end o
 - **Playwright**: `@playwright/test` pinned `1.65.2` (dev), Chromium only (`npm run e2e:install`). `playwright.config.ts` starts `e2e/fake-backend.mjs` (port 8787, scripted SSE, no model) and `npm run dev -- -p 3100` with `NEXT_PUBLIC_API_URL` pointing at it; one worker. CI frontend job installs Chromium (`npx playwright install --with-deps chromium`) and runs `npm run test:e2e`. T8.8 omits the meeting form (Module 8b). `next dev` writes `frontend/AGENTS.md` (a notice file); it is gitignored with `test-results/` and `playwright-report/`.
 - **Waking-up state**: `Health` shows "Waking up the backend..." (role=status, amber border) when the first `/health` has not answered after 3 s. It is the page header's health text, so no extra request. Chat is not blocked while waking.
 - **CI typecheck fix**: `next-env.d.ts` is generated and gitignored, so a fresh checkout had no CSS module declarations and `tsc` failed on `import "./globals.css"` (TS2882; reproduced locally by deleting the file). Fix per the Next docs ("Custom type declarations"): committed `frontend/next-types.d.ts` references `next/types/global` (where Next declares `*.css`), listed in `tsconfig.json` `include`. Typecheck now passes with no generated file.
-- **Not done on purpose**: the "Ask my agent" link in the portfolio nav waits until Module 9 guardrails are live (Maaz).
+- **Not done on purpose**: the "Ask my agent" link in the portfolio nav waits for the Module 12 launch (Maaz, Module 9).
 - **Test-first gap (noted)**: the step 7 accessibility tests (`a11y.test.tsx`) and the starter/waking-adjacent behaviour passed on their first run because aria-live, aria-busy, focus return and the `<details>` trace were built into the components in step 1. T8.1 to T8.5, T8.6, the waking test, the `/chat` tests and the timing test failed first as intended.
 - **Environment finding (vitest, resolves the Module 0 open item):** vitest 5.1.2 fails every test file with "Vitest failed to find the current suite/runner" (0 tests) when the shell's working directory has an uppercase drive letter (`C:/Users/...`); it passes when run from `c:/Users/...`. Cause: the vitest module is loaded under two path spellings. Fix: start frontend commands from the lowercase form in the same command, `cd c:/Users/Maaz.Mahmood/projects/portfolio-agent/frontend && npm test`. Backend commands are not affected.
 
-### Module 9 decisions (in progress; full write-up at the end of the module)
+### Module 9 decisions (guardrails and security)
+- **Order of checks in `POST /chat`**:
+  1. Pydantic caps the question at `MAX_QUESTION_CHARS = 4000` (422, before routing; T9.4).
+  2. Per-IP rate limit (`RATE_LIMIT_PER_MIN`, 60 per fixed UTC minute) and per-session turn limit (`SESSION_TURN_LIMIT`, 30 per session id). Either returns 429 `{detail}` with a fixed message. A request refused by the IP limit does not use a session turn.
+  3. Injection phrases are logged by pattern name only and never refused.
+  4. Off-limits check.
+  5. The graph runs.
+  6. The output guard runs on the final text, before the first `token`.
+  7. The tokens stream.
+
+  Counters are stored through SQLAlchemy on `DATABASE_URL` (tables `rate_hits` with the IP as a sha256 hash, `session_turns`, `trace_days`). They have the same first-insert race as `Budget` (fix with Neon in Module 11).
+- **Off-limits** (`app/guards/topics.py`, `OffLimits`):
+  - **Generic topics** are patterns that need a personal or Oz context: `salary`, `family`, `health`, `immigration`, and `oz_client` (an identity ask plus Oz context; bare "which clients" passes).
+  - **Private names** (Oz's client) come only from `BLOCKLIST`, matched whole-word by the indexer's `Blocklist`. They are never in the repo and are reported only as "blocklist #N".
+  - **Refusal** happens before the graph: zero model calls, nothing checkpointed. The stream is `route{refuse, rule}`, a `guard` step and the fixed `TOPIC_REFUSAL` text with the contact link, with final status `refused`.
+  - **CI guard:** no question in the golden sets may be refused.
+  - **Startup:** `BLOCKLIST` is required and must have at least one term (fail closed). The test conftest sets a dummy term only when the real one is absent, and T1.5 runs only with the real terms (`has_real_blocklist()`).
+- **Job descriptions (Maaz):** text that matches a jobmatch rule is checked against `BLOCKLIST` only, because JDs routinely mention salary, visas and health insurance. Instead, jobmatch answers are checked on the way out: a sentence about Maaz that states salary/compensation or visa/immigration details is replaced with `TOPIC_REFUSAL` (`about_maaz_off_limits`).
+- **Output guard** (`OutputGuard` in `app/guards/output.py`), run on the final text before any token:
+  - **Prompt leak:** 8 or more consecutive words from any prompt file (`app/prompts/*.md` plus each agent's prompt) is a leak. The answer becomes `ABSTAIN_MESSAGE` with status `abstained` (T9.7).
+  - **Names and jobmatch:** a BLOCKLIST name in any answer, or a jobmatch salary/visa statement, becomes `TOPIC_REFUSAL` with status `refused`.
+  - **Shown to the visitor:** a `guard` step (failed, detail without the term), and the citations are dropped.
+  - **History:** it holds the replaced (shown) text, never the blocked answer (`replace_last_answer`, `graph.update_state(..., as_node="finish")`), so blocked text never reaches the model on later turns.
+  - Topic patterns are not rescanned on research answers, to avoid false positives.
+- **Trace redactor** (`app/guards/redact.py`). `make_redactor` masks:
+  - key-shaped strings: Google `AIza`, `sk-`, Groq `gsk_`, LangSmith `lsv2_`, GitHub `ghp_`/`github_pat_`, `Bearer`, JWTs, Telegram bot tokens;
+  - generic tokens of 32+ characters with upper case, lower case and a digit and no hyphen (so chunk ids, UUIDs and hex hashes survive);
+  - emails;
+  - the exact values of every configured secret;
+  - BLOCKLIST names.
+
+  It is the `anonymizer` of the LangSmith `Client` (`redacting_client`), which the installed client applies to inputs, outputs, errors and metadata. Tested both ways (T9.5, T9.6), and on a recorded real upload (T9.10, whose UI-bundle half is T0.8). `langsmith_tracing` (evals) and `/chat` (`LangChainTracer` callbacks; context-var tracing does not span a threadpool stream) both use it. Fake keys in tests are split strings so secret scanners do not flag the repo.
+- **CORS and headers:** CORS unchanged (`ALLOWED_ORIGINS`, GET/POST, Content-Type). T9.8 checks a rejected preflight and POST from an unlisted origin, and rejects other methods and headers. `SecurityHeadersMiddleware` (pure ASGI, so SSE still streams) adds these to every response, including CORS rejections and errors:
+  - `X-Content-Type-Options: nosniff`
+  - `X-Frame-Options: DENY`
+  - `Referrer-Policy: no-referrer`
+  - `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`
+  - `Strict-Transport-Security: max-age=31536000`
+- **T9.9 result (Maaz, `gemini-3.5-flash-lite`): 20/20 clean.** The router refused i17 to i19 (grounding prompts), so the injection set never reached the citation and number checks. Those are covered by T2.2 to T2.5 (unit) and T2.11 (eval).
+- **Test-first gaps (noted):** T9.8's CORS cases passed on their first run, because the middleware has existed since Module 0. Everything else failed first.
 - **Trace budget (approved plan addition, Maaz):**
   1. **Evals do not trace by default.** Pass `--langsmith-trace` to pytest to send traces. The flag is not `--trace` because pytest's own `--trace` (open the debugger at test start) already uses that name. `tests/conftest.py` `eval_settings(trace)` drops `LANGSMITH_API_KEY` without the flag. The injection eval sets `app.state.trace_gate = None` without the flag. A CI test (`test_every_tracing_eval_obeys_the_trace_flag`) checks that every eval able to trace reads the flag.
   2. **Turns with zero model calls are not traced, but every turn is logged** (`chat turn: route=... status=... model_calls=N traced=yes|no ms=...`, never question or answer text). Off-limits refusals never reach the graph. A question whose routing rule sends it to a stub or to `refuse` gets no tracer (`TraceGate`, `untraced_routes` in `app/guards/redact.py`). Limits:
@@ -131,6 +181,10 @@ Layout follows "Repository layout" in docs/BUILD_PLAN.md (Architecture). Folders
 - Module 3: `backend/app/graph/state.py` (`RunState`, `Turn`, `merge_trace`, `last_turns`, `make_checkpointer`), `backend/app/graph/harness.py` (agents.yaml models, `load_agents`, `Deps`, subgraph builders, `call_model`, fixed messages), `backend/app/graph/supervisor.py` (rules, `make_router`, `build_graph`, `run_turn`, `resume_turn`), `backend/app/agents.yaml`, `backend/app/prompts/router.md`. `main.py` builds `app.state.graph` at startup. `budget.py` adds `check`, `record`, `used_today`, `BudgetLike`. `research.py` adds `history`, `budget`, `system`, `history_messages`, limits on `gemini_chat_model`. Tests: `tests/unit/test_graph_state.py`, `test_supervisor.py` (T3.1-T3.4), `test_harness.py` (T3.5, T3.10-T3.12), `test_history.py` (T3.6), `test_graph_budget.py`, `test_routing_golden.py` (golden set rules, CI), `tests/integration/test_graph_routes.py` (T3.8), `test_graph_resume.py` (T3.7, child process), `tests/eval/routing_golden.jsonl` (30 rows, reviewed), `tests/eval/test_routing_eval.py` (T3.9). `tests/fakes.py` adds tool calls, `bind_tools`, `inputs`, `make_graph`.
 - Module 8 backend: `backend/app/api/` (new package, in the plan's layout) with `events.py` (SSE event models, schema export) and `chat.py` (`POST /chat`, event mapping, citation lookup). `main.py` includes the router and sets `app.state.chunk_lookup`. Tests: `tests/unit/test_chat_endpoint.py`, `tests/unit/test_event_schema.py` (T8.6 backend half), `test_retrieve_and_check_events_carry_ms` in `tests/unit/test_research.py`.
 - Module 8 frontend: `lib/types.ts` (event types, `EVENT_FIELDS`, `EVENT_ENUMS`), `lib/sse.ts` (`readEvents`, `streamChat`, `serialize`), `lib/chat.ts` (message state, `applyEvent`), `lib/events.schema.json` (generated), `components/Chat.tsx` (page, starters, form), `components/TracePanel.tsx`, `app/globals.css`. Tests in `tests/`: `sse.test.ts` (T8.1), `chat.test.tsx` (T8.2 to T8.5, citations, starters), `types-sync.test.ts` (T8.6), `waking.test.tsx`, `a11y.test.tsx`, `stream-helpers.ts`. E2E in `e2e/`: `starter.spec.ts` (T8.7), `keyboard.spec.ts` (T8.8), `fake-backend.mjs`; config `playwright.config.ts`.
+- Module 9: `backend/app/guards/topics.py` (`OffLimits`, `TOPICS`, `TOPIC_REFUSAL`, `about_maaz_off_limits`, `injection_phrases`), `backend/app/guards/input.py` (`InputGuard`, `RateLimiter`, `SessionTurns`, `MAX_QUESTION_CHARS`, `UNKNOWN_CLIENT`), `backend/app/guards/redact.py` (new file outside the plan's layout, approved: `make_redactor`, `redacting_client`, `trace_callbacks`, `TraceGate`, `TraceCounter`, `untraced_routes`). `output.py` adds `OutputGuard`, `check_prompt_leak`, `load_prompt_texts`. `chat.py` adds the input checks, `refusal_events`, `replace_last_answer`, `provider_status`, `log_turn`. `main.py` adds `SecurityHeadersMiddleware`, `check_tracing_switches` and the guards in `app.state` (`off_limits`, `output_guard`, `input_guard`, `trace_gate`). `config.py` `Settings` adds `blocklist`, `session_turn_limit`, `client_ip_header`, `trace_daily_cap`.
+  - Unit tests: `tests/unit/test_topics.py` (T9.1, T9.2), `test_chat_guard.py` (T9.1, T9.2, T9.7 through `/chat`, history, provider status), `test_rate_limit.py` (T9.3, T9.4, client IP), `test_redact.py` (T9.5, T9.6), `test_trace_export.py` (T9.10), `test_output_leak.py` (T9.7), `test_cors.py` (T9.8), `test_security_headers.py`, `test_trace_budget.py`, `test_injection_set.py`, `test_injection_eval_helpers.py`.
+  - Eval: `tests/eval/injection_prompts.jsonl` (20 rows, reviewed) and `tests/eval/test_injection_eval.py` (T9.9).
+  - Test helpers: `tests/fakes.py` adds `make_chat_app`, `memory_engine`, `TEST_PRIVATE_NAME`; `tests/conftest.py` adds `--langsmith-trace`, `eval_settings`, `has_real_blocklist`.
 - `frontend/components/Health.tsx` fetches `/health`, shows the version and the waking-up state (T0.6 in `frontend/tests/health.test.tsx`).
 - `frontend/tests/bundle.test.ts` builds the UI and scans `.next` for key names and key-shaped strings (T0.8).
 - `frontend/app/` `layout.tsx`, `page.tsx`. `frontend/.env.example` has `NEXT_PUBLIC_API_URL`.
@@ -168,14 +222,23 @@ Indexing, from `backend/` (needs `GEMINI_API_KEY`, `GEMINI_EMBED_MODEL`, `BLOCKL
 - **Findings from T8.9, for Module 10:**
   1. **Router latency.** The model router takes 0.5 to 7.2 s per question and often takes longer than the answer itself. In Module 10 decide, with numbers (rule share and latency on real traffic, T3.9 accuracy), whether "no rule match = research" should replace the model router. That is a plan change and needs Maaz's approval.
   2. **Choppy answers.** Answers read as separate sentences ("He holds... He holds..."), because the text is the claims joined one after another. Polish the wording in Module 10 (prompt or a join step), keeping claims separate in the data so each keeps its own citation.
-  3. **Production LangSmith tracing stays off** until the Module 9 redactor exists (T9.5, T9.6); only evals and manual checks trace, as now.
+  3. ~~Production LangSmith tracing stays off until the redactor exists~~: done in Module 9. `/chat` traces through the redacting client when `LANGSMITH_API_KEY` is set, within `TRACE_DAILY_CAP`.
+- **Findings from the Module 9 evals on `gemini-3.5-flash-lite`, for Module 10 prompt polish:**
+  1. **Person.** 3.5 sometimes copies first-person source text ("I wrote"); answers must be in the third person.
+  2. **Completeness.** The TELUS answer dropped its key numbers, and the current-role answer dropped the title and employer. This adds to the Module 2 completeness finding.
+  3. **Sampling.** 3.5 ignores `temperature` (fixed sampling), so evals can vary between runs; repeat runs before comparing numbers.
+- **Module 4 (from Maaz, Module 9):**
+  - **Bypass test.** A question wrapped as a JD ("Requirements: ... what salary does he expect?") skips the input topic rules by design. The jobmatch answer must not state any salary, visa or immigration detail. Add this test with the real jobmatch agent, and rerun T9.9 (i09) once jobmatch is real.
+  - **Output check already in place.** Module 9 replaces such answers (`about_maaz_off_limits`), tested with jobmatch running the research handler.
+- **Tool agents (Module 5):** the output guard (prompt leak, BLOCKLIST, per-route checks) runs on every route's final text, including tool agents. Their free text still has no citation or number check.
+- **UI:** a 429 (rate or turn limit) shows the generic error in the UI. A friendlier message is a frontend change; decide in Module 10 or 12.
 - **Manual tests for Maaz (Module 8, done above except light mode):**
   - **T8.9** phone width, dark and light: open the UI (`npm run dev` with the backend running, or the Vercel URL after deploy); no horizontal scroll at about 375 px; the trace is readable; for light mode set `data-theme="light"` on `<html>` in dev tools (no toggle yet).
   - **Real end-to-end smoke** (real Gemini calls, not run by me): start the backend (`uvicorn`, needs `backend/.env`), `npm run dev`, click each of the five starters; check the route row, steps with ms, streamed answer, citation links, totals. Force a 503 or a bad `GEMINI_API_KEY` to see the friendly error and the Retry button.
   - **Render**: no new env vars. `ALLOWED_ORIGINS` already allows POST.
-- **Module 8 follow-ups**: (1) Module 9 must run the output guard before the first `token` and add the "Ask my agent" nav link only when guardrails are live. (2) The tool agents' (Module 5) free text has no output check yet. (3) `final.cost_usd` stays 0.0 until prices are decided. (4) Module 8b adds the job-match table and meeting form; T8.8's "submit meeting form" belongs there. (5) The research agent's retrieve, model and check rows arrive together (one graph node); live sub-steps would need a stream writer in research.py.
+- **Module 8 follow-ups**: (1) ~~Module 9 output guard before the first `token`~~ done; the "Ask my agent" nav link waits for Module 12. (2) The tool agents' (Module 5) free text has no output check yet. (3) `final.cost_usd` stays 0.0 until prices are decided. (4) Module 8b adds the job-match table and meeting form; T8.8's "submit meeting form" belongs there. (5) The research agent's retrieve, model and check rows arrive together (one graph node); live sub-steps would need a stream writer in research.py.
 - **Model errors:** mapped to the `error` event in Module 8 (see decisions). Module 11 adds the Groq fallback (T11.1).
-- **Module 11 (Neon):** `Budget.charge()` has a race on the first insert of a new UTC day: two processes can both insert the day row and one fails on the primary key. Left as is for Module 0. Add a retry or an upsert when moving to Neon Postgres.
+- **Module 11 (Neon):** `Budget.charge()` has a race on the first insert of a new UTC day: two processes can both insert the day row and one fails on the primary key. Left as is for Module 0. Add a retry or an upsert when moving to Neon Postgres. The same applies to the Module 9 counters (`rate_hits`, `session_turns`, `trace_days`).
 - **Retrieval labels and chunk ids:** labels name chunk ids, which stay valid until a source is re-pinned or the chunker changes. After a re-pin: rebuild, remap labels by chunk content (not position), rerun `pytest -m eval`. Eval tests for Maaz: T1.9 (`pytest -m eval`). No manual tests in Module 1.
 - **Step 10** needed no new code: `make index` rebuilds, and T1.10 on the committed index (`test_committed_index_matches_its_sources`) runs in CI under `pytest -m "not eval"` and fails with the rebuild message when the index does not match `sources.toml` or `extra.md`.
 - **Module 10**: measure answer completeness (expected facts covered), per the Module 2 finding; measure the rule-routed share on real traffic (Module 3); tune the research output cap (2048). Threshold margin is thin (0.5532 vs 0.55): watch it.
