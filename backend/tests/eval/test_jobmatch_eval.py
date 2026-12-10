@@ -14,7 +14,13 @@ tests/eval/jobmatch_labels.jsonl: per job description, requirements with a case-
         Then: .venv/Scripts/python.exe -m tests.eval.jobmatch_review
 
 Cost: two chat calls and one embedding per requirement (up to 12) for each description; a pause
-of EVAL_PAUSE_S seconds (default 4) follows each model call.
+of EVAL_PAUSE_S seconds (default 4) follows each description.
+
+Gemini 5xx (503 "high demand"): each model call is retried up to 3 times, waiting 20 s then 40 s
+(eval only, like T3.9). A description that still fails is reported as ERROR, not a crash.
+T4.8 saves each description's rows to the review sheet as soon as it finishes and, on a rerun,
+skips the descriptions already in the sheet. `--fresh` deletes the sheet and starts over:
+    .venv/Scripts/python.exe -m pytest -m eval -s tests/eval/test_jobmatch_eval.py --fresh
 """
 
 import json
@@ -24,17 +30,25 @@ import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
+from langchain_core.language_models.chat_models import BaseChatModel
 
 from app.agents.jobmatch import JobMatchAgent, JobMatchReply
 from app.agents.research import gemini_chat_model, langsmith_tracing
+from app.api.chat import provider_status
 from app.config import Settings
 from app.retrieval.fuse import Retriever
 from app.retrieval.vectors import GeminiEmbedder
 from tests.conftest import eval_settings
-from tests.eval.jobmatch_review import evidence_summary, write_review
+from tests.eval.jobmatch_retry import RetryingModel, is_server_error
+from tests.eval.jobmatch_review import (
+    REVIEW_PATH,
+    append_review,
+    evidence_summary,
+    reviewed_jds,
+)
 
 pytestmark = pytest.mark.eval
 
@@ -51,6 +65,10 @@ LABELS = [
 PAUSE_S = float(os.environ.get("EVAL_PAUSE_S", "4"))
 
 
+class JdError(Exception):
+    """A job description failed on provider 5xx errors even after the retries."""
+
+
 @dataclass
 class Run:
     reply: JobMatchReply
@@ -65,14 +83,25 @@ class Harness:
         )
         # The production retriever settings (top chunks, threshold); the agent keeps 2 each.
         retriever = Retriever(con, embedder, max_chunks=settings.max_chunks)
-        self.agent = JobMatchAgent(retriever, gemini_chat_model(settings, 4096, 60))
+        self.model = RetryingModel(gemini_chat_model(settings, 4096, 60))
+        self.agent = JobMatchAgent(retriever, cast(BaseChatModel, self.model))
         self.runs: dict[str, Run] = {}
+        self.errors: dict[str, str] = {}
 
     def run(self, file: str) -> Run:
+        """The agent's run for one file (once per session). Raises JdError after the retries."""
+        if file in self.errors:
+            raise JdError(self.errors[file])
         if file not in self.runs:
             text = (JD_DIR / file).read_text(encoding="utf-8")
-            with langsmith_tracing(self.settings):
-                reply = self.agent.run(text)
+            try:
+                with langsmith_tracing(self.settings):
+                    reply = self.agent.run(text)
+            except Exception as exc:
+                if not is_server_error(exc):
+                    raise  # a bug, not a provider outage: let it crash
+                self.errors[file] = f"{file}: provider status {provider_status(exc)} after retries"
+                raise JdError(self.errors[file]) from exc
             time.sleep(PAUSE_S)
             retrieve = next((e for e in reply.trace if e.kind == "retrieve"), None)
             ids = set(retrieve.data["chunk_ids"]) if retrieve is not None else set()
@@ -115,7 +144,10 @@ def test_t4_6_t4_7_labelled_requirements(
 ) -> None:
     if not (JD_DIR / file).is_file():
         pytest.skip(f"{jd_id}: put the job description in tests/eval/jd/{file}")
-    run = harness.run(file)
+    try:
+        run = harness.run(file)
+    except JdError as exc:
+        pytest.fail(f"ERROR (not a verdict failure, rerun): {exc}")
     needle = req["match"].casefold()
     found = [m for m in run.reply.result.matches if needle in m.requirement.casefold()]
     listed = [m.requirement for m in run.reply.result.matches]
@@ -126,23 +158,39 @@ def test_t4_6_t4_7_labelled_requirements(
             assert has_valid_citation(m, run.retrieved), f"{jd_id}: {m.requirement!r}"
 
 
-def test_t4_8_review_sheet_and_no_strong_without_citation(harness: Harness) -> None:
+def test_t4_8_review_sheet_and_no_strong_without_citation(
+    harness: Harness, request: pytest.FixtureRequest
+) -> None:
     files = sorted(p.name for p in JD_DIR.glob("*.txt")) if JD_DIR.is_dir() else []
     if not files:
         pytest.skip("put the job descriptions in tests/eval/jd/*.txt")
-    rows: list[tuple[str, str, str, str]] = []
+    if request.config.getoption("--fresh"):
+        REVIEW_PATH.unlink(missing_ok=True)
+    done = reviewed_jds()
     bad: list[str] = []
+    errors: list[str] = []
     for file in files:
-        run = harness.run(file)
+        jd = Path(file).stem
+        if jd in done:
+            print(f"SKIP {file}: already in the review sheet (use --fresh to start over)")
+            continue
+        try:
+            run = harness.run(file)
+        except JdError as exc:
+            errors.append(str(exc))
+            print(f"ERROR {exc}")
+            continue
+        rows: list[tuple[str, str, str, str]] = []
         for m in run.reply.result.matches:
             if m.verdict == "strong" and not has_valid_citation(m, run.retrieved):
                 bad.append(f"{file}: {m.requirement}")
             summary = evidence_summary([(c.text, c.chunk_ids) for c in m.evidence])
-            rows.append((Path(file).stem, m.requirement, m.verdict, summary))
-        if not run.reply.result.matches:
-            rows.append((Path(file).stem, "(no requirements extracted)", "gap", ""))
-    write_review(rows)
-    print(f"\nwrote tests/eval/jobmatch_review.tsv: {len(rows)} rows from {len(files)} files")
-    print("fill the agree column (y or n), then run: "
+            rows.append((jd, m.requirement, m.verdict, summary))
+        if not rows:
+            rows.append((jd, "(no requirements extracted)", "gap", ""))
+        append_review(rows)  # saved now: a later crash never repeats this description
+        print(f"DONE {file}: {len(rows)} rows saved, {harness.model.retries} retries so far")
+    print("\nfill the agree column of tests/eval/jobmatch_review.tsv (y or n), then run: "
           ".venv/Scripts/python.exe -m tests.eval.jobmatch_review")
     assert not bad, f"strong without a valid citation: {bad}"
+    assert not errors, f"ERROR: {len(errors)} description(s) not run, rerun to resume: {errors}"
