@@ -12,6 +12,9 @@ class Settings(BaseSettings):
     gemini_model: str = Field(min_length=1)
     gemini_embed_model: str = Field(min_length=1)  # query embeddings run on the server
     daily_token_budget: int = Field(gt=0)
+    # Private names the input guard refuses (comma-separated, Module 9). Never committed,
+    # never printed; required so the guard cannot be off by accident.
+    blocklist: SecretStr = Field(min_length=1)
 
     # Defaults.
     database_url: str = "sqlite:///./portfolio_agent.db"
@@ -19,6 +22,11 @@ class Settings(BaseSettings):
     agents_path: str | None = None  # None: app/agents.yaml shipped with the package
     checkpoint_path: str = "checkpoints.db"  # graph checkpoints (SQLite), relative to cwd
     rate_limit_per_min: int = 60
+    session_turn_limit: int = 30
+    # Proxy header carrying the client IP; empty means the socket peer. Set on Render only
+    # after checking which header Render sends (and that a forged one does not get through).
+    client_ip_header: str = ""
+    debug_echo_ip: bool = False  # temporary GET /debug/ip for that check; off by default
     max_tool_calls: int = 3
     max_chunks: int = 4
 

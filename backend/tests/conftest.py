@@ -1,3 +1,4 @@
+import os
 import sqlite3
 from pathlib import Path
 
@@ -29,6 +30,16 @@ def _committed_embed_model() -> str:
 
 COMMITTED_EMBED_MODEL = _committed_embed_model()
 
+# App startup requires BLOCKLIST (Module 9). The real terms (shell env, or the CI secret) are
+# kept when set, because T1.5 scans the committed index with them; otherwise a dummy term
+# lets the app start. T1.5 runs only with the real terms: see has_real_blocklist().
+DUMMY_BLOCKLIST = "Zzdummyblockedterm"
+_REAL_BLOCKLIST = os.environ.get("BLOCKLIST", "").strip()
+
+
+def has_real_blocklist() -> bool:
+    return bool(_REAL_BLOCKLIST)
+
 
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(
@@ -47,5 +58,7 @@ def required_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("GEMINI_EMBED_MODEL", COMMITTED_EMBED_MODEL)
     monkeypatch.setenv("DAILY_TOKEN_BUDGET", "1000")
     monkeypatch.setenv("INDEX_PATH", str(COMMITTED_INDEX))
+    if not _REAL_BLOCKLIST:
+        monkeypatch.setenv("BLOCKLIST", DUMMY_BLOCKLIST)
     for name in TRACING_SWITCHES:
         monkeypatch.delenv(name, raising=False)

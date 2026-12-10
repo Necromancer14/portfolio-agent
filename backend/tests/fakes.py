@@ -136,6 +136,44 @@ def make_graph(
     return build_graph(config, deps, checkpointer)
 
 
+# A made-up private name standing in for the real BLOCKLIST in /chat tests.
+TEST_PRIVATE_NAME = "Zorblax Mutual"
+
+
+def make_chat_app(model: BaseChatModel, chunks: list[Chunk], config_path: Any = None) -> Any:
+    """The FastAPI app without its lifespan: graph, chunk lookup and guards injected, so
+    /chat runs on fakes (no index, no network)."""
+    from app.graph.harness import load_agents
+    from app.guards.input import InputGuard, RateLimiter, SessionTurns
+    from app.guards.output import OutputGuard, load_prompt_texts
+    from app.guards.topics import OffLimits, about_maaz_off_limits
+    from app.main import create_app
+    from app.retrieval.blocklist import Blocklist
+
+    config = load_agents(config_path, 3)
+    blocklist = Blocklist([TEST_PRIVATE_NAME])
+    app = create_app()
+    app.state.graph = make_graph(model, config_path=config_path, retriever=FakeRetriever(chunks))
+    app.state.chunk_lookup = {c.id: c for c in chunks}.get
+    app.state.off_limits = OffLimits(blocklist, config.rules)
+    app.state.output_guard = OutputGuard(
+        load_prompt_texts(config), blocklist, {"jobmatch": about_maaz_off_limits}
+    )
+    engine = memory_engine()  # generous limits: the limit tests inject their own guard
+    app.state.input_guard = InputGuard(RateLimiter(engine, 10_000), SessionTurns(engine, 10_000))
+    return app
+
+
+def memory_engine() -> Any:
+    """One shared in-memory SQLite database across TestClient's worker threads."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import StaticPool
+
+    return create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+
+
 class FakeRetriever:
     """Returns the same chunks for every question and counts calls. No index, no network."""
 

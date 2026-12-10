@@ -13,9 +13,8 @@ from langchain_core.outputs import ChatResult
 
 from app.graph.harness import COMING_SOON_MESSAGE
 from app.graph.supervisor import REFUSE_MESSAGE
-from app.main import create_app
 from app.retrieval.chunk import Chunk
-from tests.fakes import FakeChatModel, FakeReply, FakeRetriever, make_graph
+from tests.fakes import FakeChatModel, FakeReply, make_chat_app
 
 CLAIM = "At TELUS he built a call-routing assistant."
 ANSWER = {
@@ -44,10 +43,7 @@ class ExplodingModel(FakeChatModel):
 
 
 def make_client(model: FakeChatModel) -> TestClient:
-    app = create_app()  # no lifespan: the graph is injected
-    app.state.graph = make_graph(model, retriever=FakeRetriever([CHUNK]))
-    app.state.chunk_lookup = {CHUNK.id: CHUNK}.get
-    return TestClient(app)
+    return TestClient(make_chat_app(model, [CHUNK]))  # no lifespan: graph and guards injected
 
 
 def parse_sse(body: str) -> list[tuple[str, dict[str, Any]]]:
