@@ -50,6 +50,11 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         action="store_true",
         help="rewrite frontend/lib/events.schema.json from app/api/events.py (T8.6)",
     )
+    parser.addoption(
+        "--fresh",
+        action="store_true",
+        help="T4.8 eval: delete tests/eval/jobmatch_review.tsv and rerun every job description",
+    )
     # Not "--trace": pytest's own --trace (debugger at test start) already has that name.
     parser.addoption(
         TRACE_OPTION,

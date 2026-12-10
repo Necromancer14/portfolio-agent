@@ -31,12 +31,30 @@ def evidence_summary(claims: list[tuple[str, list[str]]]) -> str:
 
 
 def write_review(rows: list[tuple[str, str, str, str]], path: Path = REVIEW_PATH) -> None:
-    """rows: (jd id, requirement, verdict, evidence summary); the agree column starts empty."""
-    with path.open("w", encoding="utf-8", newline="") as f:
+    """Start the sheet over with `rows`: (jd id, requirement, verdict, evidence summary); the
+    agree column starts empty."""
+    path.unlink(missing_ok=True)
+    append_review(rows, path)
+
+
+def append_review(rows: list[tuple[str, str, str, str]], path: Path = REVIEW_PATH) -> None:
+    """Add rows to the sheet (header first if the file is new), keeping what is there, so one
+    job description's rows are saved the moment it finishes."""
+    new = not path.is_file()
+    with path.open("a", encoding="utf-8", newline="") as f:
         writer = csv.writer(f, delimiter="\t", lineterminator="\n")
-        writer.writerow(COLUMNS)
+        if new:
+            writer.writerow(COLUMNS)
         for jd, requirement, verdict, evidence in rows:
             writer.writerow([cell(jd), cell(requirement), verdict, evidence, ""])
+
+
+def reviewed_jds(path: Path = REVIEW_PATH) -> set[str]:
+    """The job description ids already in the sheet (finished runs, skipped on a rerun)."""
+    if not path.is_file():
+        return set()
+    with path.open(encoding="utf-8", newline="") as f:
+        return {row["jd"] for row in csv.DictReader(f, delimiter="\t")}
 
 
 @dataclass(frozen=True)
