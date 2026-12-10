@@ -40,14 +40,15 @@ agents:
       max_output_tokens: 2048
       timeout_s: 30
   jobmatch:
-    handler: stub
+    handler: jobmatch # prompt is the judge's; the extractor's is prompts/jobmatch_extract.md
     description: A job description or a role's requirements, to see how Maaz fits it.
     model: primary
+    prompt: prompts/jobmatch_judge.md
     tools: []
     limits:
-      max_tool_calls: 3
-      max_output_tokens: 600
-      timeout_s: 20
+      max_tool_calls: 0
+      max_output_tokens: 4096 # a judge answer for up to 12 requirements with evidence
+      timeout_s: 60
   github:
     handler: stub
     description: Maaz's GitHub repositories, their code and READMEs.

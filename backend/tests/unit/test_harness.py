@@ -167,8 +167,7 @@ def test_t3_11_a_config_only_agent_is_reached_by_its_rule(tmp_path: Path) -> Non
 @pytest.mark.parametrize(
     ("question", "route"),
     [
-        ("Requirements: 5 years of Python.", "jobmatch"),  # T3.1
-        ("Show me his GitHub repos", "github"),  # T3.2
+        ("Show me his GitHub repos", "github"),  # T3.2 (T3.1, jobmatch: test_supervisor.py)
         ("Can I book a call?", "contact"),  # T3.3
     ],
 )

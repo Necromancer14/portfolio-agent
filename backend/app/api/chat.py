@@ -30,7 +30,7 @@ from app.api.events import (
 )
 from app.graph.harness import BUDGET_MESSAGE, COMING_SOON_MESSAGE
 from app.graph.supervisor import answer_text, stream_turn
-from app.guards.input import MAX_QUESTION_CHARS, InputGuard
+from app.guards.input import MAX_JOBMATCH_CHARS, MAX_QUESTION_CHARS, InputGuard
 from app.guards.output import OutputGuard
 from app.guards.redact import TraceGate
 from app.guards.topics import TOPIC_REFUSAL, OffLimits, injection_phrases
@@ -49,8 +49,8 @@ ChunkLookup = Callable[[str], Chunk | None]
 class ChatRequest(BaseModel):
     session_id: Annotated[str, StringConstraints(min_length=1, max_length=100)]
     question: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_QUESTION_CHARS)
-    ]
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_JOBMATCH_CHARS)
+    ]  # the longer cap is for job descriptions; `chat` holds other text to MAX_QUESTION_CHARS
 
 
 def make_chunk_lookup(con: sqlite3.Connection) -> ChunkLookup:
@@ -250,6 +250,14 @@ def chat(body: ChatRequest, request: Request) -> Response:
     off_limits: OffLimits = request.app.state.off_limits
     input_guard: InputGuard = request.app.state.input_guard
     output_guard: OutputGuard = request.app.state.output_guard
+
+    # Module 4: 4,000 characters, or 20,000 when a jobmatch rule matches. Before the rate
+    # limit and routing, like the pydantic cap (T9.4).
+    if len(body.question) > MAX_QUESTION_CHARS and not off_limits.is_jobmatch(body.question):
+        return JSONResponse(
+            status_code=422,
+            content={"detail": f"Questions are limited to {MAX_QUESTION_CHARS} characters."},
+        )
 
     if (limited := input_guard.admit(request, body.session_id)) is not None:
         return JSONResponse(status_code=429, content={"detail": limited})

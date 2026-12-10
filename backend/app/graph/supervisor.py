@@ -77,6 +77,18 @@ def router_prompt(config: AgentsConfig) -> str:
     return ROUTER_PROMPT_FILE.read_text(encoding="utf-8").replace("{routes}", routes)
 
 
+def history_question(state: RunState) -> str:
+    """What the session history keeps of the question. A pasted job description (up to 20,000
+    characters) is kept as a short stand-in, so later turns do not resend it to the model."""
+    question = state["question"]
+    if state.get("route") != "jobmatch":
+        return question
+    role = next(
+        (e.data.get("role_title") for e in state.get("trace", []) if e.kind == "check"), None
+    )
+    return f"[job description: {role or 'role not stated'}, {len(question.split())} words]"
+
+
 def answer_text(answer: Answer | None) -> str:
     return " ".join(c.text for c in answer.claims) if answer is not None else ""
 
@@ -172,7 +184,7 @@ def build_graph(
 
     def finish(state: RunState) -> RunState:
         text = state.get("message") or answer_text(state.get("answer"))
-        turn = Turn(question=state["question"], answer=text)
+        turn = Turn(question=history_question(state), answer=text)
         return {"history": last_turns([*state.get("history", []), turn])}
 
     builder = StateGraph(RunState)

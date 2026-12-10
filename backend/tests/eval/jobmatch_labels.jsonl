@@ -1,0 +1,2 @@
+{"id": "jd_ai_engineer", "file": "ai_engineer.txt", "requirements": [{"match": "langgraph", "verdict": "strong", "must": true}, {"match": "azure ai foundry", "verdict": "strong", "must": true}, {"match": "python", "verdict": "strong", "must": true}]}
+{"id": "jd_voice_agent", "file": "voice_agent.txt", "requirements": [{"match": "voice", "verdict": "gap", "must": true}]}

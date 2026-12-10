@@ -16,3 +16,7 @@ backend/content/chunks_to_label.tsv
 frontend/test-results/
 frontend/playwright-report/
 frontend/AGENTS.md
+
+# Job descriptions for the Module 4 eval (not committed; the labels file is)
+backend/tests/eval/jd/
+backend/tests/eval/jobmatch_review.tsv

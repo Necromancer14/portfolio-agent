@@ -25,6 +25,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.agents.jobmatch import JobMatchAgent
 from app.agents.research import (
     CONTACT_URL,
     AnswerCache,
@@ -83,7 +84,7 @@ class Limits(BaseModel):
 class AgentConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    handler: Literal["research", "stub", "tools"]
+    handler: Literal["research", "jobmatch", "stub", "tools"]
     description: str = Field(min_length=1)  # shown to the model router
     model: Literal["primary"]  # Gemini; the Groq fallback comes in Module 11
     prompt: str | None = None  # path relative to app/; not needed by a stub
@@ -241,6 +242,8 @@ def build_agent(name: str, cfg: AgentConfig, deps: Deps) -> CompiledStateGraph[A
         return _stub_graph(name)
     if cfg.handler == "research":
         return _research_graph(name, cfg, deps)
+    if cfg.handler == "jobmatch":
+        return _jobmatch_graph(name, cfg, deps)
     return _tools_graph(name, cfg, deps)
 
 
@@ -278,6 +281,32 @@ def _research_graph(
     builder.add_node("answer", answer)
     builder.add_edge(START, "answer")
     builder.add_edge("answer", END)
+    return builder.compile(name=name)
+
+
+def _jobmatch_graph(
+    name: str, cfg: AgentConfig, deps: Deps
+) -> CompiledStateGraph[Any, Any, Any, Any]:
+    """Job description match (Module 4): two model calls at most. `prompt` is the judge's
+    prompt; the extractor's prompt is app/prompts/jobmatch_extract.md."""
+    agent = JobMatchAgent(
+        deps.retriever,
+        deps.model_for(cfg.limits),
+        budget=deps.budget,
+        judge_system=cfg.prompt_path.read_text(encoding="utf-8"),
+    )
+
+    def match(state: RunState) -> RunState:
+        try:
+            reply = agent.run(state["question"])
+        except BudgetExceeded:
+            return {"message": BUDGET_MESSAGE, "answer": None, "trace": [budget_event()]}
+        return {"answer": reply.answer, "message": reply.message, "trace": reply.trace}
+
+    builder = StateGraph(RunState)
+    builder.add_node("match", match)
+    builder.add_edge(START, "match")
+    builder.add_edge("match", END)
     return builder.compile(name=name)
 
 

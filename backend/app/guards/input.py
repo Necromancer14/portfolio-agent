@@ -19,6 +19,7 @@ from app.agents.research import CONTACT_URL
 from app.budget import utc_now
 
 MAX_QUESTION_CHARS = 4000
+MAX_JOBMATCH_CHARS = 20000  # a pasted job description (text that matches a jobmatch rule)
 UNKNOWN_CLIENT = "unknown"  # one shared rate-limit bucket for requests without a client IP
 RATE_LIMIT_MESSAGE = "Too many requests. Please wait a minute and try again."
 TURN_LIMIT_MESSAGE = (

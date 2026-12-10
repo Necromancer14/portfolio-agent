@@ -52,19 +52,22 @@ def route_event(out: dict[str, object]) -> dict[str, object]:
 def test_t3_1_long_job_description_routes_to_jobmatch_by_rule_with_no_model_call() -> None:
     """T3.1: a pasted 500-word job description -> jobmatch by rule, zero model calls."""
     assert 450 < len(JD_500.split()) <= 520
-    model = FakeChatModel(script=[])
+    # Module 4: jobmatch is real now. Its extractor is the only model call (here it finds no
+    # requirements); the router makes none.
+    model = FakeChatModel(script=[FakeReply(text=json.dumps({"requirements": []}))])
     out = run_turn(make_graph(model), "s1", JD_500)
     assert (out["route"], out["route_by"]) == ("jobmatch", "rule")
-    assert model.calls == 0
-    assert out["message"] == COMING_SOON_MESSAGE
+    assert router_calls(model) == 0
+    assert model.calls == 1
+    assert out["message"] != COMING_SOON_MESSAGE
     assert route_event(out) == {"route": "jobmatch", "route_by": "rule"}
 
 
 def test_short_text_with_requirements_routes_to_jobmatch_by_rule() -> None:
-    model = FakeChatModel(script=[])
+    model = FakeChatModel(script=[FakeReply(text=json.dumps({"requirements": []}))])
     out = run_turn(make_graph(model), "s1", "Requirements: 3 years of Python. Is he a fit?")
     assert (out["route"], out["route_by"]) == ("jobmatch", "rule")
-    assert model.calls == 0
+    assert router_calls(model) == 0
 
 
 def test_t3_2_github_repos_routes_to_github_by_rule() -> None:
