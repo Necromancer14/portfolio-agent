@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     # after checking which header Render sends (and that a forged one does not get through).
     client_ip_header: str = ""
     debug_echo_ip: bool = False  # temporary GET /debug/ip for that check; off by default
+    trace_daily_cap: int = Field(default=100, ge=0)  # traced /chat turns per UTC day
     max_tool_calls: int = 3
     max_chunks: int = 4
 

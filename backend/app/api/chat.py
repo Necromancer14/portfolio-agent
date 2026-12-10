@@ -32,6 +32,7 @@ from app.graph.harness import BUDGET_MESSAGE, COMING_SOON_MESSAGE
 from app.graph.supervisor import answer_text, stream_turn
 from app.guards.input import MAX_QUESTION_CHARS, InputGuard
 from app.guards.output import OutputGuard
+from app.guards.redact import TraceGate
 from app.guards.topics import TOPIC_REFUSAL, OffLimits, injection_phrases
 from app.retrieval.chunk import Chunk
 
@@ -136,6 +137,21 @@ def citations_for(answer: Answer | None, lookup: ChunkLookup) -> list[Citation]:
     ]
 
 
+def provider_status(exc: BaseException) -> int | None:
+    """The provider's HTTP status from an exception or anything it was raised from (genai's
+    APIError carries `.code`; langchain-google-genai re-raises it `from` its own error)."""
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        for attr in ("code", "status_code"):
+            value = getattr(current, attr, None)
+            if isinstance(value, int) and 100 <= value <= 599:
+                return value
+        current = current.__cause__ or current.__context__
+    return None
+
+
 def replace_last_answer(graph: Any, session_id: str, shown: str) -> None:
     """The finish node saved the specialist's answer in the session history. When the output
     guard replaced it, save what the visitor saw instead, so blocked text never reaches the
@@ -199,12 +215,20 @@ def run_chat(
         for e in [*route_trace, *agent_trace]
         if e.kind == "model"
     )
+    model_calls = sum(e.kind == "model" for e in [*route_trace, *agent_trace])
+    log_turn(route, status, model_calls, traced=bool(callbacks), ms=_ms(started))
     yield FinalEvent(
         status=status,
         tokens=tokens,
         cost_usd=0.0,  # no prices in code (Module 0 decision)
         ms=_ms(started),
     )
+
+
+def log_turn(route: str, status: str, model_calls: int, traced: bool, ms: int) -> None:
+    """Every turn is logged, traced or not (no question or answer text)."""
+    logger.info("chat turn: route=%s status=%s model_calls=%d traced=%s ms=%d",
+                route or "-", status, model_calls, "yes" if traced else "no", ms)
 
 
 def refusal_events(label: str) -> Iterator[BaseModel]:
@@ -233,17 +257,24 @@ def chat(body: ChatRequest, request: Request) -> Response:
     if names := injection_phrases(body.question):
         logger.warning("injection phrases: %s", ", ".join(names))  # names only, no text
     if (label := off_limits.check(body.question)) is not None:
+        log_turn("refuse", "refused", 0, traced=False, ms=0)  # never traced: no model call
         return _stream(sse(e) for e in refusal_events(label))
 
-    # LangSmith tracing through the redacting client, only when LANGSMITH_API_KEY is set.
-    callbacks = getattr(request.app.state, "trace_callbacks", None) or None
+    # LangSmith tracing through the redacting client: only with LANGSMITH_API_KEY, only for
+    # turns that can call a model, and within TRACE_DAILY_CAP. No gate (evals without
+    # --trace, tests): no tracing.
+    gate: TraceGate | None = getattr(request.app.state, "trace_gate", None)
+    callbacks = (gate.callbacks_for(body.question) if gate is not None else []) or None
 
     def events() -> Iterator[str]:
         try:
             for event in run_chat(graph, lookup, body, callbacks, output_guard):
                 yield sse(event)
         except Exception as exc:  # any failure becomes a friendly event, never a raw 500
-            logger.error("chat failed: %s", type(exc).__name__)  # type only: no secrets
+            status = provider_status(exc)
+            # type and status only: the message may hold secrets or provider detail
+            logger.error("chat failed: %s (provider status %s)", type(exc).__name__, status,
+                         extra={"provider_status": status})
             yield sse(ErrorEvent(code=ERROR_CODE, message=ERROR_MESSAGE))
 
     return _stream(events())

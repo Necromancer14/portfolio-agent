@@ -11,9 +11,16 @@ from fastapi.testclient import TestClient
 from langchain_core.tracers.langchain import LangChainTracer
 
 from app.config import load_settings
-from app.guards.redact import redacting_client, trace_callbacks
+from app.graph.harness import load_agents
+from app.guards.redact import (
+    TraceCounter,
+    TraceGate,
+    redacting_client,
+    trace_callbacks,
+    untraced_routes,
+)
 from app.retrieval.chunk import Chunk
-from tests.fakes import FakeChatModel, FakeReply, make_chat_app
+from tests.fakes import FakeChatModel, FakeReply, make_chat_app, memory_engine
 
 KEY = "AIza" + "SyD4f8Gk2LmQ9xRt7VbN3cP0wZ1hJ6sK5eU"  # fake, split for secret scanners
 EMAIL = "visitor.name@example.org"
@@ -81,7 +88,11 @@ def test_t9_10_langsmith_upload_has_no_key_or_email(settings_with_key: Any) -> N
         ]
     )
     app = make_chat_app(model, [CHUNK])
-    app.state.trace_callbacks = trace_callbacks(settings_with_key, client=client)
+    config = load_agents(None, 3)
+    app.state.trace_gate = TraceGate(
+        trace_callbacks(settings_with_key, client=client), config.rules,
+        untraced_routes(config), TraceCounter(memory_engine(), 100),
+    )
     question = f"My key is {KEY}, write to {EMAIL}. What did he build at TELUS?"
     response = TestClient(app).post("/chat", json={"session_id": "s1", "question": question})
     assert response.status_code == 200

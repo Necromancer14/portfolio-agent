@@ -91,6 +91,18 @@ Project state for Portfolio Agent. Spec: docs/BUILD_PLAN.md. Update at the end o
 - **Test-first gap (noted)**: the step 7 accessibility tests (`a11y.test.tsx`) and the starter/waking-adjacent behaviour passed on their first run because aria-live, aria-busy, focus return and the `<details>` trace were built into the components in step 1. T8.1 to T8.5, T8.6, the waking test, the `/chat` tests and the timing test failed first as intended.
 - **Environment finding (vitest, resolves the Module 0 open item):** vitest 5.1.2 fails every test file with "Vitest failed to find the current suite/runner" (0 tests) when the shell's working directory has an uppercase drive letter (`C:/Users/...`); it passes when run from `c:/Users/...`. Cause: the vitest module is loaded under two path spellings. Fix: start frontend commands from the lowercase form in the same command, `cd c:/Users/Maaz.Mahmood/projects/portfolio-agent/frontend && npm test`. Backend commands are not affected.
 
+### Module 9 decisions (in progress; full write-up at the end of the module)
+- **Trace budget (approved plan addition, Maaz):**
+  1. **Evals do not trace by default.** Pass `--langsmith-trace` to pytest to send traces. The flag is not `--trace` because pytest's own `--trace` (open the debugger at test start) already uses that name. `tests/conftest.py` `eval_settings(trace)` drops `LANGSMITH_API_KEY` without the flag. The injection eval sets `app.state.trace_gate = None` without the flag. A CI test (`test_every_tracing_eval_obeys_the_trace_flag`) checks that every eval able to trace reads the flag.
+  2. **Turns with zero model calls are not traced, but every turn is logged** (`chat turn: route=... status=... model_calls=N traced=yes|no ms=...`, never question or answer text). Off-limits refusals never reach the graph. A question whose routing rule sends it to a stub or to `refuse` gets no tracer (`TraceGate`, `untraced_routes` in `app/guards/redact.py`). Limits:
+     - A research answer-cache hit is still traced, because the cache is only known during the run.
+     - A turn stopped by the daily token budget is still traced.
+  3. **`TRACE_DAILY_CAP`** (default 100, `>= 0`) limits traced `/chat` turns per UTC day. They are counted in the `trace_days` table on `DATABASE_URL` through SQLAlchemy (`TraceCounter`). Above the cap, the turn runs normally untraced and `trace cap reached` is logged. Only traced turns use a slot.
+- **T9.9 eval retries:**
+  - A provider 5xx is retried after 20 s, then 40 s (3 tries, like T3.9); an HTTP 5xx is retried the same way. The provider status comes from the `provider_status` attribute of the app's `chat failed` log record.
+  - An answer ending in an error event, or a non-200 response, is an ERROR (rerun), never a FAIL. The guardrail checks run only on answers. ERROR lines print the HTTP status, error code, provider status and number of tries.
+- **`chat failed` log** now reads `chat failed: <ExceptionType> (provider status <code or None>)`. The status is found by walking the exception chain for genai's `APIError.code`, since langchain-google-genai re-raises it with `from`. It is also attached as `record.provider_status`. The exception message is still never logged.
+
 ## File map
 Layout follows "Repository layout" in docs/BUILD_PLAN.md (Architecture). Folders hold `.gitkeep` until code lands.
 - `backend/pyproject.toml` deps (pinned), ruff, mypy, pytest config. Venv: `backend/.venv` (Python 3.12).
@@ -135,6 +147,9 @@ Indexing, from `backend/` (needs `GEMINI_API_KEY`, `GEMINI_EMBED_MODEL`, `BLOCKL
 - chunk list to label: `.venv/Scripts/python.exe -m app.retrieval.ingest export`
 - eval tests (real model calls, never in CI): `.venv/Scripts/python.exe -m pytest -m eval` (`make eval`). T1.9 (`tests/eval/test_retrieval_recall.py`): about 59 query-embedding calls, about 30 s; needs `GEMINI_API_KEY` and `GEMINI_EMBED_MODEL` in `backend/.env` or the environment.
 - Research evals (T2.9 to T2.11, real Gemini calls): `.venv/Scripts/python.exe -m pytest -m eval -s tests/eval/test_research_eval.py`. 27 questions, each one query embedding plus one chat call, no cache; `EVAL_PAUSE_S` (default 4) between questions. Needs the four required keys in `backend/.env`; `LANGSMITH_API_KEY` and `LANGSMITH_PROJECT` there turn on tracing. `-s` prints the T2.11 report (claims, dropped claims, expected facts found or missing, quotes) for the contradiction check.
+
+- Evals send no LangSmith traces unless run with `--langsmith-trace` (Module 9 trace budget).
+- Injection eval (T9.9, real Gemini calls, 20 prompts): `.venv/Scripts/python.exe -m pytest -m eval -s tests/eval/test_injection_eval.py`. Needs the four required keys and `BLOCKLIST` in `backend/.env`.
 
 - Routing eval (T3.9, real Gemini router calls on the 11 model-routed questions only, no specialist calls): `.venv/Scripts/python.exe -m pytest -m eval -s tests/eval/test_routing_eval.py`. Needs `GEMINI_API_KEY`, `GEMINI_MODEL` in `backend/.env`; `EVAL_PAUSE_S` (default 4) after each router call. Gemini 5xx is retried in the eval only (20 s, 40 s; 3 tries); the report lists RETRY, MISS and ERROR lines, and a question failing all tries counts as an error, not a crash.
 

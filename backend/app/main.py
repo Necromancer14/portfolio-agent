@@ -20,7 +20,7 @@ from app.graph.state import make_checkpointer
 from app.graph.supervisor import build_graph
 from app.guards.input import InputGuard, RateLimiter, SessionTurns
 from app.guards.output import OutputGuard, load_prompt_texts
-from app.guards.redact import trace_callbacks
+from app.guards.redact import TraceCounter, TraceGate, trace_callbacks, untraced_routes
 from app.guards.topics import OffLimits, about_maaz_off_limits
 from app.retrieval.blocklist import Blocklist, parse_terms
 from app.retrieval.fuse import Retriever
@@ -90,7 +90,7 @@ def get_version() -> str:
 
 def check_tracing_switches() -> None:
     """Refuse to start when a global tracing switch is on: it would trace through langsmith's
-    default client, which has no redactor. /chat traces only through trace_callbacks."""
+    default client, which has no redactor. /chat traces only through the trace gate."""
     on = [s for s in GLOBAL_TRACING_SWITCHES if os.environ.get(s, "").strip().lower() == "true"]
     if on:
         raise RuntimeError(
@@ -114,7 +114,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         load_prompt_texts(agents), blocklist, {"jobmatch": about_maaz_off_limits}
     )
     check_tracing_switches()
-    app.state.trace_callbacks = trace_callbacks(settings)  # [] without LANGSMITH_API_KEY
     path = Path(settings.index_path)
     if not path.is_file():
         raise RuntimeError(f"Index not found at {path} (set INDEX_PATH or run the indexer)")
@@ -140,6 +139,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             budget=Budget(engine, settings.daily_token_budget),
             tools={},  # tool implementations land with their modules (5, 6, 7)
             max_tool_calls=settings.max_tool_calls,
+        )
+        # [] callbacks without LANGSMITH_API_KEY; TRACE_DAILY_CAP counted on DATABASE_URL.
+        app.state.trace_gate = TraceGate(
+            trace_callbacks(settings), agents.rules, untraced_routes(agents),
+            TraceCounter(engine, settings.trace_daily_cap),
         )
         app.state.input_guard = InputGuard(
             RateLimiter(engine, settings.rate_limit_per_min),

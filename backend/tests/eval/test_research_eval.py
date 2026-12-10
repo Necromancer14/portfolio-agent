@@ -27,6 +27,7 @@ from app.config import Settings
 from app.guards.output import check_numbers, extract_numbers
 from app.retrieval.fuse import Retriever
 from app.retrieval.vectors import GeminiEmbedder
+from tests.conftest import eval_settings
 
 pytestmark = pytest.mark.eval
 
@@ -93,10 +94,10 @@ class Harness:
 
 
 @pytest.fixture(scope="module")
-def harness() -> Iterator[Harness]:
+def harness(request: pytest.FixtureRequest) -> Iterator[Harness]:
     # Module scope runs before the autouse dummy-env fixture, so the real environment
-    # (or backend/.env) supplies the keys.
-    settings = Settings(_env_file=BACKEND / ".env")  # type: ignore[call-arg]
+    # (or backend/.env) supplies the keys. Traced only with --langsmith-trace.
+    settings = eval_settings(trace=request.config.getoption("--langsmith-trace"))
     if settings.gemini_api_key.get_secret_value() in ("", "test-key"):
         pytest.fail("research evals need a real GEMINI_API_KEY in backend/.env")
     con = sqlite3.connect(f"file:{INDEX.as_posix()}?mode=ro", uri=True)
