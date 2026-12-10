@@ -19,7 +19,6 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 from langchain_core.runnables import RunnableLambda
 from langchain_core.tracers.context import tracing_v2_enabled
 from langchain_google_genai import ChatGoogleGenerativeAI
-from langsmith import Client
 from pydantic import BaseModel, field_validator
 from sqlalchemy import Engine, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
@@ -27,6 +26,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 from app.budget import BudgetLike, utc_now
 from app.config import Settings
 from app.guards.output import check_citations, check_numbers
+from app.guards.redact import redacting_client
 from app.retrieval.chunk import Chunk
 from app.retrieval.fuse import Retrieval
 
@@ -228,7 +228,7 @@ def langsmith_tracing(settings: Settings) -> Iterator[None]:
     if settings.langsmith_api_key is None:
         yield
         return
-    client = Client(api_key=settings.langsmith_api_key.get_secret_value())
+    client = redacting_client(settings)  # Module 9: every upload is redacted
     with tracing_v2_enabled(project_name=settings.langsmith_project, client=client):
         yield
 

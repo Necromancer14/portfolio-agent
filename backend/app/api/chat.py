@@ -13,7 +13,9 @@ from collections.abc import Callable, Iterator
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel, StringConstraints
 
 from app.agents.research import ABSTAIN_MESSAGE, Answer, TraceEvent
@@ -28,6 +30,9 @@ from app.api.events import (
 )
 from app.graph.harness import BUDGET_MESSAGE, COMING_SOON_MESSAGE
 from app.graph.supervisor import answer_text, stream_turn
+from app.guards.input import MAX_QUESTION_CHARS, InputGuard
+from app.guards.output import OutputGuard
+from app.guards.topics import TOPIC_REFUSAL, OffLimits, injection_phrases
 from app.retrieval.chunk import Chunk
 
 logger = logging.getLogger(__name__)
@@ -42,7 +47,9 @@ ChunkLookup = Callable[[str], Chunk | None]
 
 class ChatRequest(BaseModel):
     session_id: Annotated[str, StringConstraints(min_length=1, max_length=100)]
-    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+    question: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_QUESTION_CHARS)
+    ]
 
 
 def make_chunk_lookup(con: sqlite3.Connection) -> ChunkLookup:
@@ -129,7 +136,24 @@ def citations_for(answer: Answer | None, lookup: ChunkLookup) -> list[Citation]:
     ]
 
 
-def run_chat(graph: Any, lookup: ChunkLookup, req: ChatRequest) -> Iterator[BaseModel]:
+def replace_last_answer(graph: Any, session_id: str, shown: str) -> None:
+    """The finish node saved the specialist's answer in the session history. When the output
+    guard replaced it, save what the visitor saw instead, so blocked text never reaches the
+    model on later turns."""
+    config: RunnableConfig = {"configurable": {"thread_id": session_id}}
+    history = list(graph.get_state(config).values.get("history", []))
+    if history:
+        history[-1] = {**history[-1], "answer": shown}
+        graph.update_state(config, {"history": history}, as_node="finish")
+
+
+def run_chat(
+    graph: Any,
+    lookup: ChunkLookup,
+    req: ChatRequest,
+    callbacks: list[BaseCallbackHandler] | None = None,
+    output_guard: OutputGuard | None = None,
+) -> Iterator[BaseModel]:
     started = time.perf_counter()
     route_trace: list[TraceEvent] = []
     agent_trace: list[TraceEvent] = []
@@ -137,7 +161,7 @@ def run_chat(graph: Any, lookup: ChunkLookup, req: ChatRequest) -> Iterator[Base
     answer: Answer | None = None
     message: str | None = None
     node_start = started
-    for node, update in stream_turn(graph, req.session_id, req.question):
+    for node, update in stream_turn(graph, req.session_id, req.question, callbacks):
         if node == "route":
             route = update["route"]
             route_trace = list(update["trace"])
@@ -157,6 +181,16 @@ def run_chat(graph: Any, lookup: ChunkLookup, req: ChatRequest) -> Iterator[Base
                     yield step
             yield StepEvent(name=node, status="done", ms=_ms(node_start))
     text = message if message is not None else answer_text(answer)
+    status = status_for(route, answer, message)
+    # Module 9: the last output checks run on the final text, before the first token.
+    if output_guard is not None and (hit := output_guard.check(route, text)) is not None:
+        yield StepEvent(name="guard", status="failed", ms=0, detail=hit.detail)
+        if hit.kind == "prompt_leak":
+            text, status = ABSTAIN_MESSAGE, "abstained"
+        else:
+            text, status = TOPIC_REFUSAL, "refused"
+        answer = None  # no citations for a replaced answer
+        replace_last_answer(graph, req.session_id, text)
     for piece in token_pieces(text):
         yield TokenEvent(text=piece)
     yield CitationsEvent(citations=citations_for(answer, lookup))
@@ -166,28 +200,58 @@ def run_chat(graph: Any, lookup: ChunkLookup, req: ChatRequest) -> Iterator[Base
         if e.kind == "model"
     )
     yield FinalEvent(
-        status=status_for(route, answer, message),
+        status=status,
         tokens=tokens,
         cost_usd=0.0,  # no prices in code (Module 0 decision)
         ms=_ms(started),
     )
 
 
+def refusal_events(label: str) -> Iterator[BaseModel]:
+    """An off-limits question: refused by rule before the graph runs (no model call, nothing
+    checkpointed). `label` is a topic name or 'blocklist #N', never the term itself."""
+    yield RouteEvent(route="refuse", by="rule")
+    yield StepEvent(name="guard", status="done", ms=0, detail=f"off-limits: {label}")
+    for piece in token_pieces(TOPIC_REFUSAL):
+        yield TokenEvent(text=piece)
+    yield CitationsEvent(citations=[])
+    yield FinalEvent(status="refused", tokens=0, cost_usd=0.0, ms=0)
+
+
 @router.post("/chat")
-def chat(body: ChatRequest, request: Request) -> StreamingResponse:
+def chat(body: ChatRequest, request: Request) -> Response:
     graph = request.app.state.graph
     lookup: ChunkLookup = request.app.state.chunk_lookup
+    # Both set at startup; a missing guard fails closed (500), never runs unguarded.
+    off_limits: OffLimits = request.app.state.off_limits
+    input_guard: InputGuard = request.app.state.input_guard
+    output_guard: OutputGuard = request.app.state.output_guard
+
+    if (limited := input_guard.admit(request, body.session_id)) is not None:
+        return JSONResponse(status_code=429, content={"detail": limited})
+
+    if names := injection_phrases(body.question):
+        logger.warning("injection phrases: %s", ", ".join(names))  # names only, no text
+    if (label := off_limits.check(body.question)) is not None:
+        return _stream(sse(e) for e in refusal_events(label))
+
+    # LangSmith tracing through the redacting client, only when LANGSMITH_API_KEY is set.
+    callbacks = getattr(request.app.state, "trace_callbacks", None) or None
 
     def events() -> Iterator[str]:
         try:
-            for event in run_chat(graph, lookup, body):
+            for event in run_chat(graph, lookup, body, callbacks, output_guard):
                 yield sse(event)
         except Exception as exc:  # any failure becomes a friendly event, never a raw 500
             logger.error("chat failed: %s", type(exc).__name__)  # type only: no secrets
             yield sse(ErrorEvent(code=ERROR_CODE, message=ERROR_MESSAGE))
 
+    return _stream(events())
+
+
+def _stream(body: Iterator[str]) -> StreamingResponse:
     return StreamingResponse(
-        events(),
+        body,
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

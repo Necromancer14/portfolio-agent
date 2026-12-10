@@ -30,6 +30,43 @@ def test_startup_fails_naming_missing_gemini_embed_model(
             pass
 
 
+@pytest.mark.parametrize("value", [None, "", " , ,"])
+def test_startup_fails_naming_a_missing_or_empty_blocklist(
+    monkeypatch: pytest.MonkeyPatch, value: str | None
+) -> None:
+    """Module 9: the input guard refuses private names from BLOCKLIST, so it must be set
+    (fail closed). The error names the variable, never a term."""
+    if value is None:
+        monkeypatch.delenv("BLOCKLIST", raising=False)
+    else:
+        monkeypatch.setenv("BLOCKLIST", value)
+    with pytest.raises(RuntimeError, match="BLOCKLIST"):
+        with TestClient(app):
+            pass
+
+
+def test_startup_builds_the_off_limits_guard() -> None:
+    with TestClient(app) as client:
+        assert client.app.state.off_limits.check("What salary does he expect?") == "salary"  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("switch", ["LANGSMITH_TRACING", "LANGCHAIN_TRACING_V2"])
+def test_startup_refuses_global_tracing_switches(
+    monkeypatch: pytest.MonkeyPatch, switch: str
+) -> None:
+    """Module 9: these switches trace through langsmith's default client, which has no
+    redactor. Tracing is on only through LANGSMITH_API_KEY and the redacting client."""
+    monkeypatch.setenv(switch, "true")
+    with pytest.raises(RuntimeError, match=switch):
+        with TestClient(app):
+            pass
+
+
+def test_startup_builds_no_trace_callbacks_without_a_key() -> None:
+    with TestClient(app) as client:
+        assert client.app.state.trace_callbacks == []  # type: ignore[attr-defined]
+
+
 def test_langsmith_settings_are_optional() -> None:
     settings = load_settings()
     assert settings.langsmith_api_key is None

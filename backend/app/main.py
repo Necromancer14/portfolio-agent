@@ -5,9 +5,10 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import create_engine
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.agents.research import AnswerCache, gemini_chat_model, index_version
 from app.api.chat import make_chunk_lookup
@@ -17,8 +18,52 @@ from app.config import CorsSettings, load_settings
 from app.graph.harness import Deps, load_agents
 from app.graph.state import make_checkpointer
 from app.graph.supervisor import build_graph
+from app.guards.input import InputGuard, RateLimiter, SessionTurns
+from app.guards.output import OutputGuard, load_prompt_texts
+from app.guards.redact import trace_callbacks
+from app.guards.topics import OffLimits, about_maaz_off_limits
+from app.retrieval.blocklist import Blocklist, parse_terms
 from app.retrieval.fuse import Retriever
 from app.retrieval.vectors import GeminiEmbedder
+
+GLOBAL_TRACING_SWITCHES = ("LANGSMITH_TRACING", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING",
+                           "LANGCHAIN_TRACING_V2")
+DEBUG_IP_HEADERS = ("x-forwarded-for", "x-real-ip", "true-client-ip", "cf-connecting-ip",
+                    "forwarded")
+
+
+# The backend serves only JSON and server-sent events, so nothing may be loaded, framed or
+# sniffed. HSTS: Render serves HTTPS only (TLS ends at its load balancer).
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+    "Strict-Transport-Security": "max-age=31536000",
+}
+_RAW_SECURITY_HEADERS = [(k.lower().encode(), v.encode()) for k, v in SECURITY_HEADERS.items()]
+
+
+class SecurityHeadersMiddleware:
+    """Pure ASGI middleware (does not buffer, so SSE still streams): adds SECURITY_HEADERS to
+    every HTTP response start."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                names = {k for k, _ in _RAW_SECURITY_HEADERS}
+                kept = [(k, v) for k, v in message.get("headers", []) if k.lower() not in names]
+                message["headers"] = kept + _RAW_SECURITY_HEADERS
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
 
 
 def get_version() -> str:
@@ -43,12 +88,33 @@ def get_version() -> str:
     return result.stdout.strip() or "dev"
 
 
+def check_tracing_switches() -> None:
+    """Refuse to start when a global tracing switch is on: it would trace through langsmith's
+    default client, which has no redactor. /chat traces only through trace_callbacks."""
+    on = [s for s in GLOBAL_TRACING_SWITCHES if os.environ.get(s, "").strip().lower() == "true"]
+    if on:
+        raise RuntimeError(
+            f"Unset {', '.join(on)}: tracing must go through the redacting client "
+            "(set LANGSMITH_API_KEY and LANGSMITH_PROJECT only)"
+        )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = load_settings()  # refuses to start if a required key is missing
     app.state.settings = settings
     # Refuses to start if agents.yaml is invalid; the error names the agent and the field.
     agents = load_agents(settings.agents_path, settings.max_tool_calls)
+    terms = parse_terms(settings.blocklist.get_secret_value())
+    if not terms:
+        raise RuntimeError("Invalid or missing environment variables: BLOCKLIST (no terms)")
+    blocklist = Blocklist(terms)
+    app.state.off_limits = OffLimits(blocklist, agents.rules)
+    app.state.output_guard = OutputGuard(
+        load_prompt_texts(agents), blocklist, {"jobmatch": about_maaz_off_limits}
+    )
+    check_tracing_switches()
+    app.state.trace_callbacks = trace_callbacks(settings)  # [] without LANGSMITH_API_KEY
     path = Path(settings.index_path)
     if not path.is_file():
         raise RuntimeError(f"Index not found at {path} (set INDEX_PATH or run the indexer)")
@@ -75,6 +141,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             tools={},  # tool implementations land with their modules (5, 6, 7)
             max_tool_calls=settings.max_tool_calls,
         )
+        app.state.input_guard = InputGuard(
+            RateLimiter(engine, settings.rate_limit_per_min),
+            SessionTurns(engine, settings.session_turn_limit),
+            settings.client_ip_header,
+        )
         app.state.graph = build_graph(agents, deps, make_checkpointer(checkpoints))
         app.state.chunk_lookup = make_chunk_lookup(con)
         yield
@@ -92,12 +163,25 @@ def create_app() -> FastAPI:
         allow_methods=["GET", "POST"],
         allow_headers=["Content-Type"],
     )
+    # Added last, so it is the outermost layer: CORS rejections and errors get the headers too.
+    application.add_middleware(SecurityHeadersMiddleware)
 
     application.include_router(chat_router)
 
     @application.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok", "version": get_version()}
+
+    @application.get("/debug/ip", include_in_schema=False)
+    def debug_ip(request: Request) -> dict[str, object]:
+        """Temporary (Module 9): which proxy header carries the client IP on Render. Only when
+        DEBUG_ECHO_IP=true; shows only the IP headers, never others. Remove after the check."""
+        settings = getattr(request.app.state, "settings", None)
+        if settings is None or not settings.debug_echo_ip:
+            raise HTTPException(status_code=404)
+        headers = {h: request.headers[h] for h in DEBUG_IP_HEADERS if h in request.headers}
+        peer = request.client.host if request.client is not None else None
+        return {"peer": peer, "headers": headers}
 
     return application
 

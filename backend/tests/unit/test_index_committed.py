@@ -15,6 +15,7 @@ from app.retrieval.blocklist import load_blocklist
 from app.retrieval.chunk import Chunk
 from app.retrieval.ingest import check_fresh
 from app.retrieval.vectors import get_meta
+from tests.conftest import has_real_blocklist
 from tests.unit.test_chunk import check_sizes
 
 CONTENT = Path(__file__).resolve().parents[2] / "content"
@@ -60,7 +61,7 @@ def test_every_chunk_has_its_metadata(con: sqlite3.Connection) -> None:
 
 # T1.5
 def test_index_has_no_blocklisted_terms(con: sqlite3.Connection) -> None:
-    need(bool(os.environ.get("BLOCKLIST")), "BLOCKLIST is not set; set it to run T1.5")
+    need(has_real_blocklist(), "BLOCKLIST is not set; set it to run T1.5")
     bl = load_blocklist()
     hits = []
     for table in ("chunks", "chunks_fts"):

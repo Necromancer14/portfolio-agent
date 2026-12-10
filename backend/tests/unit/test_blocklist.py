@@ -1,4 +1,3 @@
-import os
 import sqlite3
 from pathlib import Path
 
@@ -8,6 +7,7 @@ from app.config import BlocklistSettings
 from app.retrieval.blocklist import Blocklist, Removal, load_blocklist, parse_terms
 from app.retrieval.chunk import Chunk, chunk_doc
 from app.retrieval.ingest import RawDoc
+from tests.conftest import has_real_blocklist
 
 
 def make_chunk(text: str, cid: str = "c-00", section: str = "Sec") -> Chunk:
@@ -205,7 +205,7 @@ INDEX = Path(__file__).resolve().parents[2] / "content" / "index.sqlite"
 
 
 def test_index_has_no_blocklisted_terms() -> None:
-    if not os.environ.get("BLOCKLIST"):
+    if not has_real_blocklist():
         pytest.skip("BLOCKLIST is not set; set it (or the CI secret) to run T1.5")
     if not INDEX.exists():
         pytest.skip("content/index.sqlite does not exist yet (built in step 5)")
