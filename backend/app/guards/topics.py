@@ -139,6 +139,10 @@ class OffLimits:
     def __repr__(self) -> str:  # never show the terms
         return f"OffLimits({len(TOPICS)} topics, {self._blocklist!r})"
 
+    def is_jobmatch(self, text: str) -> bool:
+        """True if a jobmatch rule matches the text (a pasted job description)."""
+        return match_rule(text, self._rules) == JOBMATCH_ROUTE
+
     def check(self, text: str) -> str | None:
         if self._blocklist is not None:
             hits = self._blocklist.matches(text)

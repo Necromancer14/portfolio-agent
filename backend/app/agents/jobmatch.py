@@ -1,0 +1,256 @@
+"""Job description match (Module 4): extract requirements (call 1), retrieve per requirement
+(code), judge (call 2), then check every verdict in code. At most two model calls per run."""
+
+import time
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal
+
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.runnables import RunnableLambda
+from pydantic import BaseModel, field_validator
+
+from app.agents.research import (
+    Answer,
+    Claim,
+    RetrieverLike,
+    TraceEvent,
+    format_chunks,
+)
+from app.budget import BudgetLike
+from app.guards.output import check_citations, check_numbers
+from app.retrieval.chunk import Chunk
+from app.retrieval.fuse import Retrieval
+
+MAX_JD_WORDS = 2000
+MAX_REQUIREMENTS = 12
+CHUNKS_PER_REQUIREMENT = 2
+PROMPTS = Path(__file__).resolve().parents[1] / "prompts"
+EXTRACT_PROMPT_FILE = PROMPTS / "jobmatch_extract.md"
+JUDGE_PROMPT_FILE = PROMPTS / "jobmatch_judge.md"
+
+NO_REQUIREMENTS_MESSAGE = (
+    "I could not find any requirements in that text. Please paste the full job description, "
+    "including its requirements or responsibilities."
+)
+VERDICT_LABEL = {"strong": "Strong match", "partial": "Partial match", "gap": "Gap"}
+GAP_TEXT = "No evidence found in the public content."
+
+
+class RequirementMatch(BaseModel):
+    requirement: str
+    verdict: Literal["strong", "partial", "gap"]
+    evidence: list[Claim]  # empty when verdict is "gap"
+
+
+class JobMatch(BaseModel):
+    role_title: str | None
+    matches: list[RequirementMatch]  # at most MAX_REQUIREMENTS
+    summary: str  # 2 sentences, no new facts
+
+
+class Extraction(BaseModel):
+    role_title: str | None = None
+    requirements: list[str]
+
+    @field_validator("requirements")
+    @classmethod
+    def _clean(cls, value: list[str]) -> list[str]:
+        seen: set[str] = set()
+        out: list[str] = []
+        for item in value:
+            text = " ".join(item.split())
+            if text and text.casefold() not in seen:
+                seen.add(text.casefold())
+                out.append(text)
+        return out[:MAX_REQUIREMENTS]
+
+
+class Judgement(BaseModel):
+    matches: list[RequirementMatch]
+    summary: str
+
+
+@dataclass
+class JobMatchReply:
+    result: JobMatch  # no matches when no requirements could be read
+    answer: Answer  # every kept evidence claim: the citations come from here
+    message: str  # the rendered text
+    trace: list[TraceEvent] = field(default_factory=list)
+
+
+def cut_words(text: str, limit: int = MAX_JD_WORDS) -> str:
+    """The first `limit` words (whitespace-separated); shorter text is returned unchanged."""
+    words = text.split()
+    return text if len(words) <= limit else " ".join(words[:limit])
+
+
+def _norm(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
+def render(result: JobMatch) -> str:
+    lines: list[str] = []
+    if result.role_title:
+        lines += [f"Role: {result.role_title}", ""]
+    for i, m in enumerate(result.matches, start=1):
+        # The final full stop keeps the requirement its own sentence for the output guard, which
+        # works per sentence: a JD line like "visa sponsorship" must not mix with the next line.
+        lines.append(f"{i}. {m.requirement.rstrip('.')}: {VERDICT_LABEL[m.verdict]}.")
+        lines += [f"   - {c.text}" for c in m.evidence] or [f"   - {GAP_TEXT}"]
+    lines += ["", f"Summary: {result.summary}"]
+    return "\n".join(lines)
+
+
+def fallback_summary(matches: Sequence[RequirementMatch]) -> str:
+    count = {v: sum(m.verdict == v for m in matches) for v in ("strong", "partial", "gap")}
+    return (
+        f"Of {len(matches)} requirements, {count['strong']} are a strong match, "
+        f"{count['partial']} partial and {count['gap']} a gap."
+    )
+
+
+class JobMatchAgent:
+    def __init__(
+        self,
+        retriever: RetrieverLike,
+        model: BaseChatModel,
+        budget: BudgetLike | None = None,
+        extract_system: str | None = None,
+        judge_system: str | None = None,
+    ) -> None:
+        self._retriever = retriever
+        self._model = model
+        self._budget = budget
+        self._extract_system = extract_system or EXTRACT_PROMPT_FILE.read_text(encoding="utf-8")
+        self._judge_system = judge_system or JUDGE_PROMPT_FILE.read_text(encoding="utf-8")
+
+    def _structured[T: BaseModel](
+        self, schema: type[T], system: str, human: str, node: str, trace: list[TraceEvent]
+    ) -> T | None:
+        """One structured model call. Budget is checked before (BudgetExceeded: no call) and
+        charged after. None when the reply does not parse."""
+        if self._budget is not None:
+            self._budget.check()
+        structured = self._model.with_structured_output(
+            schema, include_raw=True, method="json_schema"
+        ).with_config(run_name="model")
+        start = time.perf_counter()
+        out = structured.invoke([SystemMessage(system), HumanMessage(human)])
+        latency_ms = round((time.perf_counter() - start) * 1000)
+        raw = out.get("raw") if isinstance(out, dict) else None
+        usage = raw.usage_metadata if isinstance(raw, AIMessage) else None
+        tokens_in = usage["input_tokens"] if usage else 0
+        tokens_out = usage["output_tokens"] if usage else 0
+        if self._budget is not None:
+            self._budget.record(tokens_in, tokens_out)
+        trace.append(
+            TraceEvent(
+                "model",
+                {"node": node, "tokens_in": tokens_in, "tokens_out": tokens_out,
+                 "latency_ms": latency_ms},
+            )
+        )
+        parsed = out.get("parsed") if isinstance(out, dict) else None
+        return parsed if isinstance(parsed, schema) else None
+
+    def run(self, jd: str) -> JobMatchReply:
+        """Raises BudgetExceeded, before the call concerned, when today's budget is used up."""
+        trace: list[TraceEvent] = []
+        extracted = self._structured(
+            Extraction, self._extract_system, f"Job description:\n\n{cut_words(jd)}",
+            "extract", trace,
+        )
+        if extracted is None or not extracted.requirements:
+            empty = JobMatch(role_title=None, matches=[], summary="")
+            return JobMatchReply(
+                empty, Answer(status="abstained", claims=[], follow_ups=[]),
+                NO_REQUIREMENTS_MESSAGE, trace,
+            )
+        reqs = extracted.requirements
+
+        start = time.perf_counter()
+        found: dict[str, list[Chunk]] = {}
+        for req in reqs:
+            retrieval: Retrieval = RunnableLambda(
+                self._retriever.retrieve, name="retrieve"
+            ).invoke(req)
+            found[req] = retrieval.chunks[:CHUNKS_PER_REQUIREMENT]
+        unique: dict[str, Chunk] = {}
+        for chunks in found.values():
+            for c in chunks:
+                unique.setdefault(c.id, c)
+        with_chunks = [r for r in reqs if found[r]]
+        trace.append(
+            TraceEvent(
+                "retrieve",
+                {"chunk_ids": list(unique), "requirements": len(reqs),
+                 "gaps": len(reqs) - len(with_chunks),
+                 "best_cosine": 0.0, "ms": round((time.perf_counter() - start) * 1000)},
+            )
+        )
+
+        judged: Judgement | None = None
+        if with_chunks:
+            lines = [f"{i}. {r} (chunks: {', '.join(c.id for c in found[r])})"
+                     for i, r in enumerate(with_chunks, start=1)]
+            human = (f"Chunks:\n\n{format_chunks(list(unique.values()))}\n\n"
+                     "Requirements:\n" + "\n".join(lines))
+            judged = self._structured(Judgement, self._judge_system, human, "judge", trace)
+
+        matches, kept_claims, dropped = self._verdicts(reqs, with_chunks, judged, unique)
+        summary = fallback_summary(matches)
+        if judged is not None and judged.summary.strip() and kept_claims:
+            ids = sorted({cid for c in kept_claims for cid in c.chunk_ids})
+            texts = {i: f"{unique[i].section_path}\n{unique[i].text}" for i in ids}
+            ok = check_numbers([Claim(text=judged.summary.strip(), chunk_ids=ids)], texts)
+            if ok.kept:
+                summary = judged.summary.strip()
+            else:
+                dropped.append({"text": judged.summary, "reason": ok.dropped[0].reason})
+        trace.append(
+            TraceEvent(
+                "check",
+                {"kept": [{"text": c.text, "chunk_ids": c.chunk_ids} for c in kept_claims],
+                 "dropped": dropped, "ms": 0, "role_title": extracted.role_title},
+            )
+        )
+        result = JobMatch(role_title=extracted.role_title, matches=matches, summary=summary)
+        answer = Answer(status="answered", claims=kept_claims, follow_ups=[])
+        return JobMatchReply(result, answer, render(result), trace)
+
+    @staticmethod
+    def _verdicts(
+        reqs: list[str],
+        sent: list[str],
+        judged: Judgement | None,
+        chunks: dict[str, Chunk],
+    ) -> tuple[list[RequirementMatch], list[Claim], list[dict[str, object]]]:
+        """One match per requirement, in order. A requirement that was not sent, that the judge
+        skipped, or whose evidence fails the citation or number check is a gap."""
+        theirs = judged.matches if judged is not None else []
+        by_text = {_norm(m.requirement): m for m in theirs}
+        by_position = dict(zip(sent, theirs, strict=False)) if len(theirs) == len(sent) else {}
+        texts = {cid: f"{c.section_path}\n{c.text}" for cid, c in chunks.items()}
+        matches: list[RequirementMatch] = []
+        kept_all: list[Claim] = []
+        dropped: list[dict[str, object]] = []
+        for req in reqs:
+            judge = by_text.get(_norm(req)) or by_position.get(req) if req in sent else None
+            kept: list[Claim] = []
+            if judge is not None and judge.verdict != "gap":
+                cited = check_citations(judge.evidence, texts.keys())
+                grounded = check_numbers(cited.kept, texts)
+                kept = grounded.kept
+                for d in cited.dropped + grounded.dropped:
+                    dropped.append({"text": d.claim.text, "chunk_ids": d.claim.chunk_ids,
+                                    "reason": d.reason})
+            if judge is not None and kept:
+                matches.append(RequirementMatch(requirement=req, verdict=judge.verdict,
+                                                evidence=kept))
+                kept_all += kept
+            else:
+                matches.append(RequirementMatch(requirement=req, verdict="gap", evidence=[]))
+        return matches, kept_all, dropped

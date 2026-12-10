@@ -44,7 +44,6 @@ def route_data(out: dict[str, Any]) -> dict[str, Any]:
 @pytest.mark.parametrize(
     ("question", "route"),
     [
-        ("Requirements: Python, LangGraph, 3+ years.", "jobmatch"),
         ("Show me his GitHub repos", "github"),
         ("Can I check a sample invoice?", "invoice"),
         ("Can I book a call?", "contact"),
@@ -58,6 +57,17 @@ def test_t3_8_rule_routes_reach_their_specialist(question: str, route: str) -> N
     assert route_data(out) == {"route": route, "route_by": "rule"}
     assert out["message"] == COMING_SOON_MESSAGE
     assert out["history"][-1] == {"question": question, "answer": COMING_SOON_MESSAGE}
+
+
+def test_t3_8_jobmatch_route_reaches_its_specialist() -> None:
+    """jobmatch is real since Module 4: its extractor runs (no requirements found here)."""
+    question = "Requirements: Python, LangGraph, 3+ years."
+    model = FakeChatModel(script=[FakeReply(text=json.dumps({"requirements": []}))])
+    out = run_turn(make_graph(model), "s1", question)
+    assert out["route"] == "jobmatch"
+    assert route_data(out) == {"route": "jobmatch", "route_by": "rule"}
+    assert out["message"] != COMING_SOON_MESSAGE
+    assert out["history"][-1]["question"] == "[job description: role not stated, 5 words]"
 
 
 def test_t3_8_research_route_end_to_end() -> None:
