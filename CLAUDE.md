@@ -15,6 +15,7 @@ Order of work: 0, 1, 2, 3, 8 (steps 1-3, 5-7), 9, 4, 5, 6, 7, 8b (step 4), 10, 1
 - Work one step at a time and stop after each step with: what changed, test results, next step.
 - End of module: update CONTEXT.md (decisions, file map, commands), then stop.
 - Read files with the Read/Grep/Glob tools, not cat/ls/grep. Shell commands: one per call, run from backend/, no cd chains or pipes, starting with .venv/Scripts/python.exe -m for pytest, ruff, mypy, pip.
+- If a change adds or makes required any env var, say so in the step summary with the exact name and whether Render or Vercel needs it before the push.
 
 ## Commands
 Details in CONTEXT.md. Backend from `backend/` with `.venv/Scripts/python.exe -m ...`; frontend from `frontend/`.

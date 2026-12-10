@@ -101,6 +101,15 @@ Project state for Portfolio Agent. Spec: docs/BUILD_PLAN.md. Update at the end o
 - **T9.9 eval retries:**
   - A provider 5xx is retried after 20 s, then 40 s (3 tries, like T3.9); an HTTP 5xx is retried the same way. The provider status comes from the `provider_status` attribute of the app's `chat failed` log record.
   - An answer ending in an error event, or a non-200 response, is an ERROR (rerun), never a FAIL. The guardrail checks run only on answers. ERROR lines print the HTTP status, error code, provider status and number of tries.
+- **Client IP on Render (finding, Maaz checked on the deployed service, which is behind Cloudflare).**
+  - **The socket peer is spoofable on Render.** A forged `X-Forwarded-For` changed the peer the app saw to `1.2.3.4`.
+  - **Cloudflare's headers held.** `cf-connecting-ip` and `true-client-ip` kept the real IP, and Cloudflare rejected a forged `CF-Connecting-IP` (error 1000).
+  - **Decisions:**
+    1. Production uses `CLIENT_IP_HEADER=cf-connecting-ip`.
+    2. If the configured header is missing (or blank) on a request, the limiter does not fall back to the peer. All such requests share one rate-limit bucket (`UNKNOWN_CLIENT = "unknown"`).
+    3. The peer is used only when `CLIENT_IP_HEADER` is empty, which is local runs only. It must never be left empty on Render.
+    4. The temporary `/debug/ip` endpoint and the `DEBUG_ECHO_IP` setting are removed.
+  - Tests: `test_missing_configured_header_never_falls_back_to_the_peer`, `test_requests_without_the_header_share_one_rate_limit_bucket`, `test_debug_ip_endpoint_is_gone` (`tests/unit/test_rate_limit.py`).
 - **`chat failed` log** now reads `chat failed: <ExceptionType> (provider status <code or None>)`. The status is found by walking the exception chain for genai's `APIError.code`, since langchain-google-genai re-raises it with `from`. It is also attached as `record.provider_status`. The exception message is still never logged.
 
 ## File map

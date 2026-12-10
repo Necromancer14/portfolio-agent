@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import create_engine
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -28,8 +28,6 @@ from app.retrieval.vectors import GeminiEmbedder
 
 GLOBAL_TRACING_SWITCHES = ("LANGSMITH_TRACING", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING",
                            "LANGCHAIN_TRACING_V2")
-DEBUG_IP_HEADERS = ("x-forwarded-for", "x-real-ip", "true-client-ip", "cf-connecting-ip",
-                    "forwarded")
 
 
 # The backend serves only JSON and server-sent events, so nothing may be loaded, framed or
@@ -175,17 +173,6 @@ def create_app() -> FastAPI:
     @application.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok", "version": get_version()}
-
-    @application.get("/debug/ip", include_in_schema=False)
-    def debug_ip(request: Request) -> dict[str, object]:
-        """Temporary (Module 9): which proxy header carries the client IP on Render. Only when
-        DEBUG_ECHO_IP=true; shows only the IP headers, never others. Remove after the check."""
-        settings = getattr(request.app.state, "settings", None)
-        if settings is None or not settings.debug_echo_ip:
-            raise HTTPException(status_code=404)
-        headers = {h: request.headers[h] for h in DEBUG_IP_HEADERS if h in request.headers}
-        peer = request.client.host if request.client is not None else None
-        return {"peer": peer, "headers": headers}
 
     return application
 
