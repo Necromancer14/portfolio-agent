@@ -23,10 +23,10 @@ class Settings(BaseSettings):
     checkpoint_path: str = "checkpoints.db"  # graph checkpoints (SQLite), relative to cwd
     rate_limit_per_min: int = 60
     session_turn_limit: int = 30
-    # Proxy header carrying the client IP; empty means the socket peer. Set on Render only
-    # after checking which header Render sends (and that a forged one does not get through).
+    # Header carrying the client IP. Production (Render behind Cloudflare): cf-connecting-ip.
+    # Empty means the socket peer, which a forged X-Forwarded-For sets on Render: local only.
+    # Set but missing on a request: one shared "unknown" bucket, never the peer.
     client_ip_header: str = ""
-    debug_echo_ip: bool = False  # temporary GET /debug/ip for that check; off by default
     trace_daily_cap: int = Field(default=100, ge=0)  # traced /chat turns per UTC day
     max_tool_calls: int = 3
     max_chunks: int = 4
