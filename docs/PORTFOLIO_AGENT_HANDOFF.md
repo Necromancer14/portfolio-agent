@@ -1,11 +1,12 @@
 # Portfolio Agent: Handoff
 
-Checkpoint: 21 Dec 2026. Work is paused here.
+Checkpoint: 21 Dec 2026. Reviewed against the repo: 24 Dec 2026. Work is paused here.
 
 State at the checkpoint:
 - Modules 0, 1, 2, 3, 8, 9 and 4 are done and live.
 - `GROQ_API_KEY` and `GROQ_MODEL` are set in `backend/.env` and on Render. No Groq code exists yet, so nothing uses them.
-- Next action: paste the prompt in section 8 into Claude Code. Nothing from it has been run.
+- On a new laptop, do section 6 first.
+- Next action after that: the small cleanup, then the Groq prompt, both in section 8. Neither has been run.
 
 ## 1. What this is
 
@@ -54,7 +55,7 @@ Eval results at last run (model `gemini-3.5-flash-lite`):
 - T1.9 retrieval recall at 4: 47/49 = 0.959 (BM25 top 5 + vector top 10).
 - T2.9 to T2.11 grounded answers: 6/6, 0 contradictions.
 - T3.9 routing: 29/30 (one known miss, r06).
-- T9.9 injection: 20/20 clean.
+- T9.9 injection: 20/20 clean on the last full run, 10 Dec (CONTEXT.md still shows the earlier 19/20).
 - T4.6, T4.7 passed. T4.8 reviewed: 75/78 = 96.2%, 0 strong without citation.
 
 ## 4. Accounts and local-only files
@@ -90,14 +91,44 @@ Vercel: `NEXT_PUBLIC_API_URL` only (public, not a secret).
 
 Local `backend/.env` holds the same keys plus `LANGSMITH_*`. It is gitignored. Never screenshot or paste it.
 
-## 6. Local setup (Windows)
+## 6. New laptop setup (Windows)
 
-- Repo at `C:\Users\Maaz.Mahmood\projects\portfolio-agent`. If the new machine or user path differs, update the paths in `.claude/settings.local.json`.
-- Python 3.12 venv in `backend/.venv` (`py -3.12 -m venv .venv`, then `pip install -e ".[dev]"`). Always call `.venv/Scripts/python.exe` directly.
-- Node 24 for the frontend.
-- `.claude/settings.local.json` (gitignored) holds the allow list so tests, lint and git do not prompt. `pip install`, `npm install`, deletes and API-calling commands still ask on purpose. After editing it, run VS Code "Developer: Reload Window".
-- Vitest quirk: frontend tests fail with "no tests" when the shell path starts with uppercase `C:/`. Use lowercase `c:/` (recorded in CONTEXT.md).
-- VS Code: keep "python.terminal.useEnvFile" off, so the real keys do not leak into terminals and tests.
+Install: Git, Python 3.12, Node 24, VS Code, the Claude Code extension (sign in with the new account).
+
+Run in PowerShell. The folder is up to you; this uses `projects` under your user folder.
+```
+git config --global user.name "Maaz Mahmood Fazal"
+git config --global user.email "your-github-email"
+mkdir $HOME\projects -Force
+cd $HOME\projects
+git clone https://github.com/Necromancer14/portfolio-agent.git
+cd portfolio-agent\backend
+py -3.12 -m venv .venv
+.venv\Scripts\python.exe -m pip install -e ".[dev]"
+cd ..\frontend
+npm ci
+npx playwright install chromium
+copy .env.example .env.local
+```
+
+Restore the files that are not in Git:
+1. `backend\.env` from your password manager. Without it, copy `backend\.env.example` to `backend\.env` and fill in: `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_EMBED_MODEL`, `DAILY_TOKEN_BUDGET`, `BLOCKLIST`, `GROQ_API_KEY`, `GROQ_MODEL`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT`. Leave `CLIENT_IP_HEADER` out locally.
+2. `.claude\settings.local.json` from the pack. Replace `YOUR_USER` with the new Windows user name.
+3. `backend\tests\eval\jd\` from the pack (10 job descriptions).
+
+Check that it works. No model calls are made:
+```
+cd $HOME\projects\portfolio-agent\backend
+.venv\Scripts\python.exe -m pytest -m "not eval" -q
+.venv\Scripts\python.exe -m ruff check .
+.venv\Scripts\python.exe -m mypy
+```
+The last recorded result was 451 passed, 2 skipped.
+
+Quirks:
+- Vitest fails with "no tests" when the shell path starts with uppercase `C:/`. Run `cd c:/Users/YOUR_USER/projects/portfolio-agent/frontend` first, then `npm test`.
+- VS Code: keep "python.terminal.useEnvFile" off, so real keys do not leak into terminals and tests.
+- After editing `settings.local.json`, run "Developer: Reload Window".
 
 ## 7. How we work (keeps usage low)
 
@@ -146,7 +177,14 @@ What the 8,000 tokens a minute means:
 
 Limit of the fallback: retrieval still needs Gemini embeddings. It covers chat-model outages only.
 
-Setup is done: both variables are in `backend/.env` and on Render.
+Setup is done: both variables are in `backend/.env` and on Render. Groq's limits and models can change, so recheck them if weeks have passed.
+
+First, a small cleanup (Sonnet, no plan mode needed):
+```
+In backend/tests/unit/test_blocklist.py, replace the example term with a made-up one, "Zorvex": change the term and every string built from it (capitals, possessives, hyphenated and glued forms) so each test checks the same behaviour as before. Test data in this public repo must never contain a real BLOCKLIST term. Also update CONTEXT.md: last full T9.9 run was 20/20 clean (10 Dec, i09 answer read, no salary or visa detail), and mark that open item done. Run the full unit suite, ruff and mypy. Commit, stop.
+```
+
+Then the fallback.
 
 Prompt for Claude Code (Sonnet, plan mode):
 ```
@@ -188,7 +226,6 @@ Infra, for Module 11:
 
 Content, for Maaz:
 - Portfolio hero says "5 industries" but names 7.
-- Portfolio and README say "Riyadh". Update if location changed.
 - Verify Invoice Desk README results row: rules-classic "unsafe approvals 0 of 91, false rejections 0 of 93".
 - T4.6 used synthetic job descriptions (in `backend/tests/eval/jd/`, gitignored). Swap in real ones when available.
 
@@ -197,13 +234,13 @@ Separate project, not this repo:
 
 ## 10. Findings worth using in the Module 12 write-up and interviews
 
-- An off-the-shelf cross-encoder reranker lowered recall (0.79 vs 0.87) and was about 20 times too slow on the target hardware, so it was rejected with numbers, not opinion.
+- An off-the-shelf cross-encoder reranker lowered recall at 4 (0.80 to 0.85, against 0.87 without it) and took about 6 s per question on a laptop against a 300 ms limit. Rejected with numbers, not opinion. It was never timed on Render, so do not claim that.
 - Held-out questions showed the BM25-depth tweak was harmless, not better. The honest claim is "vector-only and tuned fusion both clear 0.9".
 - Verified the client-IP header on the real host instead of trusting defaults: the default socket peer was spoofable behind Cloudflare.
 - Blocklist removes sentences, not chunks, so private terms never enter the index while the profile stays complete.
 - Guardrails run in code before any model call; the injection set (20 prompts) passed 20/20.
 - Unchecked model text is never streamed: tokens go out only after the citation and number checks.
-- Switched the primary model on evidence (repeated 503s), then re-ran every eval gate on the new model before deploying.
+- Switched the primary model on evidence (repeated 503s), then re-ran the three model evals (injection, routing, grounded answers) on the new model before deploying.
 - LinkedIn plan: one post per module. First post idea: "Module 3: I built the harness, not just the agents."
 
 ## 11. How to restart in a new Claude chat
