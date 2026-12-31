@@ -8,7 +8,7 @@
 #   handler: research (Module 2 agent) | stub (fixed "coming soon" text, no model call) |
 #            tools (model + tool loop, capped in the graph)
 #   description: what the agent handles; shown to the model router
-#   model: primary (Gemini; the Groq fallback is set in Module 11)
+#   model: primary (Gemini, with Groq behind it when GROQ_API_KEY and GROQ_MODEL are set)
 #   prompt: prompt file, relative to app/ (not needed by a stub)
 #   tools: at most 4, names only from the plan's module tool tables
 #   limits: max_tool_calls never above MAX_TOOL_CALLS

@@ -18,6 +18,16 @@ export type TokenEvent = { event: "token"; text: string };
 export type Citation = { n: number; title: string; url: string };
 export type CitationsEvent = { event: "citations"; citations: Citation[] };
 
+export type Verdict = "strong" | "partial" | "gap";
+export type EvidenceItem = { text: string; sources: number[] }; // sources: Citation.n
+export type JobMatchRow = { requirement: string; verdict: Verdict; evidence: EvidenceItem[] };
+export type JobMatchEvent = {
+  event: "job_match";
+  role_title: string | null;
+  summary: string;
+  matches: JobMatchRow[];
+};
+
 export type FinalStatus = "answered" | "abstained" | "refused" | "unavailable";
 export type FinalEvent = {
   event: "final";
@@ -34,6 +44,7 @@ export type ChatEvent =
   | StepEvent
   | TokenEvent
   | CitationsEvent
+  | JobMatchEvent
   | FinalEvent
   | ErrorEvent;
 
@@ -47,6 +58,12 @@ export const EVENT_FIELDS = {
   step: { event: true, name: true, status: true, ms: true, detail: true } satisfies Fields<StepEvent>,
   token: { event: true, text: true } satisfies Fields<TokenEvent>,
   citations: { event: true, citations: true } satisfies Fields<CitationsEvent>,
+  job_match: {
+    event: true,
+    role_title: true,
+    summary: true,
+    matches: true,
+  } satisfies Fields<JobMatchEvent>,
   final: {
     event: true,
     status: true,
@@ -57,7 +74,14 @@ export const EVENT_FIELDS = {
   error: { event: true, code: true, message: true } satisfies Fields<ErrorEvent>,
 } as const satisfies Record<EventName, object>;
 
-export const CITATION_FIELDS = { n: true, title: true, url: true } satisfies Fields<Citation>;
+// The objects inside events, by their name in the schema.
+export const OBJECT_FIELDS = {
+  Citation: { n: true, title: true, url: true } satisfies Fields<Citation>,
+  JobMatchRow: { requirement: true, verdict: true, evidence: true } satisfies Fields<JobMatchRow>,
+  EvidenceItem: { text: true, sources: true } satisfies Fields<EvidenceItem>,
+} as const;
+
+export const VERDICTS = ["strong", "partial", "gap"] as const satisfies Verdict[];
 
 // The allowed values of every enum-valued field.
 export const EVENT_ENUMS = {

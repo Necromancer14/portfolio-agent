@@ -19,10 +19,11 @@ from typing import Any
 import pytest
 from google.genai.errors import ServerError
 
-from app.agents.research import History, gemini_chat_model, langsmith_tracing
+from app.agents.research import History, langsmith_tracing
 from app.graph.harness import Deps, load_agents
 from app.graph.supervisor import RouteDecision, make_router
 from tests.conftest import eval_settings
+from tests.eval.groq_pacing import eval_chat_model
 from tests.fakes import FakeRetriever
 
 pytestmark = pytest.mark.eval
@@ -76,10 +77,9 @@ def outcomes(request: pytest.FixtureRequest) -> list[Outcome]:
     if settings.gemini_api_key.get_secret_value() in ("", "test-key"):
         pytest.fail("routing evals need a real GEMINI_API_KEY in backend/.env")
     config = load_agents(settings.agents_path, settings.max_tool_calls)
+    model_for = eval_chat_model(settings, request.config.getoption("--force-groq"))
     deps = Deps(
-        model_for=lambda limits: gemini_chat_model(
-            settings, limits.max_output_tokens, limits.timeout_s
-        ),
+        model_for=lambda limits: model_for(limits.max_output_tokens, limits.timeout_s),
         retriever=FakeRetriever([]),  # unused: only routing runs
         max_tool_calls=settings.max_tool_calls,
     )

@@ -5,18 +5,19 @@ import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableLambda
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from app.agents.research import (
     Answer,
     Claim,
     RetrieverLike,
     TraceEvent,
+    answered_by,
     format_chunks,
 )
 from app.budget import BudgetLike
@@ -51,8 +52,13 @@ class JobMatch(BaseModel):
     summary: str  # 2 sentences, no new facts
 
 
+def _drop_default(schema: dict[str, Any]) -> None:
+    schema.pop("default", None)
+
+
 class Extraction(BaseModel):
-    role_title: str | None = None
+    # no "default" in the JSON schema: Groq's strict mode does not document that keyword
+    role_title: str | None = Field(default=None, json_schema_extra=_drop_default)
     requirements: list[str]
 
     @field_validator("requirements")
@@ -150,7 +156,7 @@ class JobMatchAgent:
             TraceEvent(
                 "model",
                 {"node": node, "tokens_in": tokens_in, "tokens_out": tokens_out,
-                 "latency_ms": latency_ms},
+                 "latency_ms": latency_ms, **answered_by(raw)},
             )
         )
         parsed = out.get("parsed") if isinstance(out, dict) else None

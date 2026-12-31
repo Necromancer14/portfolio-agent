@@ -3,6 +3,7 @@ abstains when retrieval finds nothing relevant."""
 
 import hashlib
 import json
+import logging
 import sqlite3
 import time
 import unicodedata
@@ -14,11 +15,16 @@ from functools import cache
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+import groq
+from langchain_core.callbacks import CallbackManagerForLLMRun
+from langchain_core.language_models import LanguageModelInput
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
-from langchain_core.runnables import RunnableLambda
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.runnables import Runnable, RunnableLambda
 from langchain_core.tracers.context import tracing_v2_enabled
 from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_groq import ChatGroq
 from pydantic import BaseModel, field_validator
 from sqlalchemy import Engine, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
@@ -29,6 +35,8 @@ from app.guards.output import check_citations, check_numbers
 from app.guards.redact import redacting_client
 from app.retrieval.chunk import Chunk
 from app.retrieval.fuse import Retrieval
+
+logger = logging.getLogger(__name__)
 
 MAX_FOLLOW_UPS = 3
 PROMPT_FILE = Path(__file__).resolve().parents[1] / "prompts" / "research.md"
@@ -44,6 +52,13 @@ ABSTAIN_MESSAGE = (
 class Claim(BaseModel):
     text: str
     chunk_ids: list[str]  # at least one; an empty list fails the citation check
+
+    @field_validator("chunk_ids")
+    @classmethod
+    def _bare_ids(cls, value: list[str]) -> list[str]:
+        """The prompt shows chunks as `[id]`, and gpt-oss often cites them with the brackets.
+        Only the brackets go: the id itself must still match a retrieved chunk."""
+        return [i.strip().removeprefix("[").removesuffix("]") for i in value]
 
 
 class Answer(BaseModel):
@@ -208,7 +223,8 @@ def gemini_chat_model(
     timeout_s: float | None = None,
 ) -> ChatGoogleGenerativeAI:
     """The production chat model. The model id comes only from GEMINI_MODEL. Temperature 0:
-    answers should restate the chunks, not vary. Two retries keep a failing call cheap.
+    answers should restate the chunks, not vary. max_retries=2 is two attempts in total
+    (google-genai counts the first call), each with its own timeout, 1 to 2 s apart.
     Per-agent limits (agents.yaml) set max_output_tokens and timeout (fields checked in
     langchain-google-genai 4.5.4 _common.py)."""
     return ChatGoogleGenerativeAI(
@@ -219,6 +235,170 @@ def gemini_chat_model(
         max_output_tokens=max_output_tokens,
         timeout=timeout_s,
     )
+
+
+# Groq counts a reasoning model's hidden reasoning as output, so a small cap (the router's 64)
+# could be used up before any JSON is written.
+GROQ_MIN_OUTPUT_TOKENS = 1024
+
+
+# Groq's 400 codes for "the model did not write the JSON it was asked for". Seen with strict
+# schemas too (first --force-groq run of T3.9), so not a fault in the request.
+GROQ_BAD_OUTPUT_CODES = ("output_parse_failed", "json_validate_failed")
+GROQ_RETRY_TEMPERATURE = 0.3  # above 0, so the second try is not the same text again
+
+
+def is_groq_bad_output(exc: groq.BadRequestError) -> bool:
+    error = exc.body.get("error") if isinstance(exc.body, dict) else None
+    return isinstance(error, dict) and error.get("code") in GROQ_BAD_OUTPUT_CODES
+
+
+class GroqChatModel(ChatGroq):
+    """ChatGroq that asks once more when Groq rejects the model's own output. Nothing else is
+    retried: a 429 or "too large" goes straight to the friendly error. Groq reports no usage
+    for the rejected try, so the budget is charged for the second one only."""
+
+    def _generate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: CallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        try:
+            return super()._generate(messages, stop, run_manager, **kwargs)
+        except groq.BadRequestError as exc:
+            if not is_groq_bad_output(exc):
+                raise
+            logger.warning("Groq rejected its model's output; asking once more")
+            kwargs["temperature"] = GROQ_RETRY_TEMPERATURE
+            return super()._generate(messages, stop, run_manager, **kwargs)
+
+
+def groq_chat_model(
+    settings: Settings,
+    max_output_tokens: int | None = None,
+    timeout_s: float | None = None,
+) -> ChatGroq:
+    """The fallback chat model. The model id comes only from GROQ_MODEL, which must be a
+    reasoning model that takes `reasoning_effort` (openai/gpt-oss-20b or -120b). No SDK
+    retries: a 429 or "too large" from the free plan becomes the friendly error event."""
+    if not groq_configured(settings):
+        raise RuntimeError("GROQ_API_KEY and GROQ_MODEL are not both set")
+    return GroqChatModel(
+        model=settings.groq_model or "",
+        api_key=settings.groq_api_key,
+        temperature=0,
+        max_retries=0,
+        max_tokens=max(max_output_tokens, GROQ_MIN_OUTPUT_TOKENS) if max_output_tokens else None,
+        timeout=timeout_s,
+        reasoning_effort="low",
+        model_kwargs={"include_reasoning": False},
+    )
+
+
+def groq_configured(settings: Settings) -> bool:
+    key = settings.groq_api_key
+    return bool(settings.groq_model and key is not None and key.get_secret_value())
+
+
+def chat_model(
+    settings: Settings,
+    max_output_tokens: int | None = None,
+    timeout_s: float | None = None,
+) -> BaseChatModel:
+    """Gemini, with Groq behind it when GROQ_API_KEY and GROQ_MODEL are both set."""
+    primary = gemini_chat_model(settings, max_output_tokens, timeout_s)
+    if not groq_configured(settings):
+        return primary
+    fallback = groq_chat_model(settings, max_output_tokens, timeout_s)
+    return FallbackChatModel(primary=primary, fallback=fallback)
+
+
+def outage_status(exc: BaseException) -> int | str | None:
+    """The status of a 5xx, or the class name of a timeout or failed connection; None for
+    anything else. Never a 4xx: that is our request, key or quota. google-genai uses httpx or
+    its fork httpx2, so those classes are matched by name."""
+    from app.api.chat import provider_status  # lazy: chat imports this module
+
+    status = provider_status(exc)
+    if status is not None:
+        return status if status >= 500 else None
+    current: BaseException | None = exc
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        for cls in type(current).__mro__:
+            if cls.__module__.split(".")[0] in ("httpx", "httpx2") and cls.__name__ in (
+                "TimeoutException", "ConnectError"
+            ):
+                return cls.__name__
+        current = current.__cause__ or current.__context__
+    return None
+
+
+def answered_by(reply: object) -> dict[str, str]:
+    """{"model": name} for a `model` trace event, or {} when the reply does not name one."""
+    name = reply.response_metadata.get("model_name") if isinstance(reply, AIMessage) else None
+    return {"model": str(name)} if name else {}
+
+
+class FallbackChatModel(BaseChatModel):
+    """Sends each call to `primary` and, only when that is an outage, the same call to
+    `fallback`. Callers check the budget before the call and charge the reply's own usage, and
+    every output check runs on the reply, whichever model wrote it."""
+
+    primary: BaseChatModel
+    fallback: BaseChatModel
+
+    @property
+    def _llm_type(self) -> str:
+        return "fallback-chat-model"
+
+    def _either(
+        self, primary: Runnable[Any, Any], fallback: Runnable[Any, Any]
+    ) -> Runnable[Any, Any]:
+        def run(messages: Any) -> Any:
+            try:
+                return primary.invoke(messages)
+            except Exception as exc:
+                status = outage_status(exc)
+                if status is None:
+                    raise
+                # type and status only: the message may hold provider detail
+                logger.warning("primary model failed: %s (provider status %s); using the fallback",
+                               type(exc).__name__, status)
+                return fallback.invoke(messages)
+
+        return RunnableLambda(run)
+
+    def _generate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: CallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        if stop is not None:
+            kwargs["stop"] = stop
+        model = self._either(self.primary.bind(**kwargs), self.fallback.bind(**kwargs))
+        return ChatResult(generations=[ChatGeneration(message=model.invoke(messages))])
+
+    def bind_tools(self, tools: Any, **kwargs: Any) -> Runnable[LanguageModelInput, AIMessage]:
+        return self._either(
+            self.primary.bind_tools(tools, **kwargs), self.fallback.bind_tools(tools, **kwargs)
+        )
+
+    def with_structured_output(
+        self, schema: Any, *, include_raw: bool = False, **kwargs: Any
+    ) -> Runnable[LanguageModelInput, Any]:
+        """`strict` goes to the fallback only: Groq then guarantees JSON that fits the schema."""
+        return self._either(
+            self.primary.with_structured_output(schema, include_raw=include_raw, **kwargs),
+            self.fallback.with_structured_output(
+                schema, include_raw=include_raw, strict=True, **kwargs
+            ),
+        )
 
 
 @contextmanager
@@ -314,7 +494,8 @@ class ResearchAgent:
         trace.append(
             TraceEvent(
                 "model",
-                {"tokens_in": tokens_in, "tokens_out": tokens_out, "latency_ms": latency_ms},
+                {"tokens_in": tokens_in, "tokens_out": tokens_out, "latency_ms": latency_ms,
+                 **answered_by(raw)},
             )
         )
 

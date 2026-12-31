@@ -16,7 +16,14 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel
 
-from app.agents.research import CONTACT_URL, Answer, History, TraceEvent, history_messages
+from app.agents.research import (
+    CONTACT_URL,
+    Answer,
+    History,
+    TraceEvent,
+    answered_by,
+    history_messages,
+)
 from app.budget import BudgetExceeded
 from app.graph.harness import (
     APP_DIR,
@@ -150,6 +157,7 @@ def make_router(config: AgentsConfig, deps: Deps) -> Callable[[str, History], Ro
                 "tokens_in": tokens_in,
                 "tokens_out": tokens_out,
                 "latency_ms": latency_ms,
+                **answered_by(raw),
             },
         )
         return RouteDecision(chosen, "model", [TraceEvent("route", data), model_event])
@@ -215,6 +223,7 @@ def _turn_inputs(
         "question": question,
         "tool_calls": 0,
         "answer": None,
+        "job_match": None,
         "message": None,
         "trace": [RESET_TRACE],
     }

@@ -32,6 +32,7 @@ from app.agents.research import (
     ResearchAgent,
     RetrieverLike,
     TraceEvent,
+    answered_by,
     history_messages,
 )
 from app.budget import BudgetExceeded, BudgetLike
@@ -86,7 +87,7 @@ class AgentConfig(BaseModel):
 
     handler: Literal["research", "jobmatch", "stub", "tools"]
     description: str = Field(min_length=1)  # shown to the model router
-    model: Literal["primary"]  # Gemini; the Groq fallback comes in Module 11
+    model: Literal["primary"]  # Gemini, then Groq in an outage (chat_model)
     prompt: str | None = None  # path relative to app/; not needed by a stub
     tools: list[str] = Field(default_factory=list, max_length=MAX_TOOLS_PER_AGENT)
     limits: Limits
@@ -232,7 +233,8 @@ def call_model(
         budget.record(tokens_in, tokens_out)
     event = TraceEvent(
         "model",
-        {"node": node, "tokens_in": tokens_in, "tokens_out": tokens_out, "latency_ms": latency_ms},
+        {"node": node, "tokens_in": tokens_in, "tokens_out": tokens_out, "latency_ms": latency_ms,
+         **answered_by(reply)},
     )
     return reply, event
 
@@ -301,7 +303,12 @@ def _jobmatch_graph(
             reply = agent.run(state["question"])
         except BudgetExceeded:
             return {"message": BUDGET_MESSAGE, "answer": None, "trace": [budget_event()]}
-        return {"answer": reply.answer, "message": reply.message, "trace": reply.trace}
+        return {
+            "answer": reply.answer,
+            "job_match": reply.result if reply.result.matches else None,
+            "message": reply.message,
+            "trace": reply.trace,
+        }
 
     builder = StateGraph(RunState)
     builder.add_node("match", match)

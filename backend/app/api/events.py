@@ -49,6 +49,27 @@ class CitationsEvent(_Wire):
     citations: list[Citation]
 
 
+class EvidenceItem(_Wire):
+    text: str
+    sources: list[int]  # Citation.n of the citations event that follows
+
+
+class JobMatchRow(_Wire):
+    requirement: str
+    verdict: Literal["strong", "partial", "gap"]
+    evidence: list[EvidenceItem]  # empty when verdict is "gap"
+
+
+class JobMatchEvent(_Wire):
+    """The job match as data, for the table (Module 8b). Sent before the tokens, which carry
+    the same result as text for a client that does not know this event."""
+
+    event: Literal["job_match"] = "job_match"
+    role_title: str | None
+    summary: str
+    matches: list[JobMatchRow]
+
+
 class FinalEvent(_Wire):
     event: Literal["final"] = "final"
     status: Literal["answered", "abstained", "refused", "unavailable"]
@@ -64,7 +85,13 @@ class ErrorEvent(_Wire):
 
 
 Event = Annotated[
-    RouteEvent | StepEvent | TokenEvent | CitationsEvent | FinalEvent | ErrorEvent,
+    RouteEvent
+    | StepEvent
+    | TokenEvent
+    | CitationsEvent
+    | JobMatchEvent
+    | FinalEvent
+    | ErrorEvent,
     Field(discriminator="event"),
 ]
 EVENT_ADAPTER: TypeAdapter[Event] = TypeAdapter(Event)

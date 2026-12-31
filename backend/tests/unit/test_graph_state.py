@@ -5,6 +5,7 @@ from pathlib import Path
 
 from langgraph.graph import END, START, StateGraph
 
+from app.agents.jobmatch import JobMatch, RequirementMatch
 from app.agents.research import Answer, Claim, TraceEvent
 from app.graph.state import (
     MAX_HISTORY_TURNS,
@@ -45,11 +46,20 @@ def test_trace_reducer_resets_at_the_start_of_a_run() -> None:
     assert merge_trace([a], [RESET_TRACE, b]) == [b]
 
 
+JOB_MATCH = JobMatch(
+    role_title="AI Engineer",
+    matches=[RequirementMatch(requirement="Python", verdict="strong",
+                              evidence=[Claim(text="He built X.", chunk_ids=["c-00"])])],
+    summary="A fit.",
+)
+
+
 def _graph(path: Path) -> object:
     def answer(state: RunState) -> RunState:
         claim = Claim(text="He built X.", chunk_ids=["c-00"])
         return {
             "answer": Answer(status="answered", claims=[claim], follow_ups=[]),
+            "job_match": JOB_MATCH,
             "trace": [TraceEvent("route", {"route": "research", "route_by": "rule"})],
         }
 
@@ -75,4 +85,5 @@ def test_state_round_trips_through_the_sqlite_checkpointer(tmp_path: Path) -> No
     assert values["answer"] == Answer(
         status="answered", claims=[Claim(text="He built X.", chunk_ids=["c-00"])], follow_ups=[]
     )
+    assert values["job_match"] == JOB_MATCH
     assert values["trace"] == [TraceEvent("route", {"route": "research", "route_by": "rule"})]

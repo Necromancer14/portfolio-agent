@@ -6,6 +6,7 @@ from typing import Annotated, Literal, TypedDict
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.checkpoint.sqlite import SqliteSaver
 
+from app.agents.jobmatch import JobMatch, RequirementMatch
 from app.agents.research import Answer, Claim, TraceEvent
 
 MAX_HISTORY_TURNS = 3
@@ -42,13 +43,14 @@ class RunState(TypedDict, total=False):
     route_by: Literal["rule", "model"]
     tool_calls: int  # guard state: capped per agent and by MAX_TOOL_CALLS
     answer: Answer | None
+    job_match: JobMatch | None  # the job match table; None on every other route
     message: str | None  # fixed texts (abstain, limit, coming soon) or a tool agent's reply
     trace: Annotated[list[TraceEvent], merge_trace]
 
 
 # Our own types stored in checkpoints. Listing them keeps deserialization to known types
 # (langgraph otherwise allows any type with a warning).
-CHECKPOINT_TYPES: list[type] = [Answer, Claim, TraceEvent]
+CHECKPOINT_TYPES: list[type] = [Answer, Claim, TraceEvent, JobMatch, RequirementMatch]
 
 
 def make_checkpointer(con: sqlite3.Connection) -> SqliteSaver:

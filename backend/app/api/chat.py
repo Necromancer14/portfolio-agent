@@ -18,12 +18,16 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel, StringConstraints
 
+from app.agents.jobmatch import JobMatch
 from app.agents.research import ABSTAIN_MESSAGE, Answer, TraceEvent
 from app.api.events import (
     Citation,
     CitationsEvent,
     ErrorEvent,
+    EvidenceItem,
     FinalEvent,
+    JobMatchEvent,
+    JobMatchRow,
     RouteEvent,
     StepEvent,
     TokenEvent,
@@ -84,8 +88,10 @@ def step_for(event: TraceEvent) -> StepEvent | None:
                          detail=f"{found} chunk(s), best cosine {d.get('best_cosine', 0):.2f}")
     if event.kind == "model":
         name = "router" if d.get("node") == "route" else "model"
-        return StepEvent(name=name, status="done", ms=d.get("latency_ms"),
-                         detail=f"{d.get('tokens_in', 0)} in, {d.get('tokens_out', 0)} out tokens")
+        detail = f"{d.get('tokens_in', 0)} in, {d.get('tokens_out', 0)} out tokens"
+        if d.get("model"):  # which model answered: Gemini, or the Groq fallback
+            detail += f", {d['model']}"
+        return StepEvent(name=name, status="done", ms=d.get("latency_ms"), detail=detail)
     if event.kind == "check":
         detail = f"kept {len(d.get('kept', []))}, dropped {len(d.get('dropped', []))}"
         return StepEvent(name="check", status="done", ms=d.get("ms"), detail=detail)
@@ -126,15 +132,38 @@ def token_pieces(text: str) -> list[str]:
     return ["".join(words[i : i + n]) for i in range(0, len(words), n)]
 
 
-def citations_for(answer: Answer | None, lookup: ChunkLookup) -> list[Citation]:
+def numbered_citations(answer: Answer | None, lookup: ChunkLookup) -> dict[str, Citation]:
+    """The citation of every chunk the answer cites, by chunk id, numbered in order of first
+    use. A chunk that is no longer in the index has none."""
     ids: list[str] = []
     for claim in answer.claims if answer is not None else []:
         ids += [c for c in claim.chunk_ids if c not in ids]
-    found = [(cid, lookup(cid)) for cid in ids]
-    return [
-        Citation(n=n, title=chunk.section_path, url=chunk.url)
-        for n, chunk in enumerate((c for _, c in found if c is not None), start=1)
-    ]
+    found = [(cid, chunk) for cid in ids if (chunk := lookup(cid)) is not None]
+    return {
+        cid: Citation(n=n, title=chunk.section_path, url=chunk.url)
+        for n, (cid, chunk) in enumerate(found, start=1)
+    }
+
+
+def job_match_event(result: JobMatch, citations: dict[str, Citation]) -> JobMatchEvent:
+    return JobMatchEvent(
+        role_title=result.role_title,
+        summary=result.summary,
+        matches=[
+            JobMatchRow(
+                requirement=m.requirement,
+                verdict=m.verdict,
+                evidence=[
+                    EvidenceItem(
+                        text=c.text,
+                        sources=sorted({citations[i].n for i in c.chunk_ids if i in citations}),
+                    )
+                    for c in m.evidence
+                ],
+            )
+            for m in result.matches
+        ],
+    )
 
 
 def provider_status(exc: BaseException) -> int | None:
@@ -175,6 +204,7 @@ def run_chat(
     agent_trace: list[TraceEvent] = []
     route = ""
     answer: Answer | None = None
+    job_match: JobMatch | None = None
     message: str | None = None
     node_start = started
     for node, update in stream_turn(graph, req.session_id, req.question, callbacks):
@@ -192,6 +222,7 @@ def run_chat(
             # the specialist (or the refuse node) has finished: its checks have run
             agent_trace = new_events(list(update.get("trace", route_trace)), route_trace)
             answer, message = update.get("answer"), update.get("message")
+            job_match = update.get("job_match")
             for ev in agent_trace:
                 if (step := step_for(ev)) is not None:
                     yield step
@@ -205,11 +236,14 @@ def run_chat(
             text, status = ABSTAIN_MESSAGE, "abstained"
         else:
             text, status = TOPIC_REFUSAL, "refused"
-        answer = None  # no citations for a replaced answer
+        answer, job_match = None, None  # no citations or table for a replaced answer
         replace_last_answer(graph, req.session_id, text)
+    citations = numbered_citations(answer, lookup)
+    if job_match is not None:
+        yield job_match_event(job_match, citations)
     for piece in token_pieces(text):
         yield TokenEvent(text=piece)
-    yield CitationsEvent(citations=citations_for(answer, lookup))
+    yield CitationsEvent(citations=list(citations.values()))
     tokens = sum(
         int(e.data.get("tokens_in", 0)) + int(e.data.get("tokens_out", 0))
         for e in [*route_trace, *agent_trace]

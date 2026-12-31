@@ -1,6 +1,13 @@
 // What the page keeps for one question: pure state, updated by SSE events.
 
-import type { ChatEvent, Citation, FinalEvent, RouteEvent, StepEvent } from "./types";
+import type {
+  ChatEvent,
+  Citation,
+  FinalEvent,
+  JobMatchEvent,
+  RouteEvent,
+  StepEvent,
+} from "./types";
 
 export type StepRow = Omit<StepEvent, "event">;
 
@@ -10,6 +17,7 @@ export type Message = {
   answer: string;
   route: Omit<RouteEvent, "event"> | null;
   steps: StepRow[];
+  jobMatch: Omit<JobMatchEvent, "event"> | null;
   citations: Citation[];
   final: Omit<FinalEvent, "event"> | null;
   error: string | null;
@@ -23,6 +31,7 @@ export function newMessage(id: number, question: string): Message {
     answer: "",
     route: null,
     steps: [],
+    jobMatch: null,
     citations: [],
     final: null,
     error: null,
@@ -53,6 +62,15 @@ export function applyEvent(message: Message, event: ChatEvent): Message {
       return { ...message, answer: message.answer + event.text };
     case "citations":
       return { ...message, citations: event.citations };
+    case "job_match":
+      return {
+        ...message,
+        jobMatch: {
+          role_title: event.role_title,
+          summary: event.summary,
+          matches: event.matches,
+        },
+      };
     case "final":
       return {
         ...message,

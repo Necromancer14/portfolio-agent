@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import create_engine
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.agents.research import AnswerCache, gemini_chat_model, index_version
+from app.agents.research import AnswerCache, chat_model, index_version
 from app.api.chat import make_chunk_lookup
 from app.api.chat import router as chat_router
 from app.budget import Budget
@@ -128,7 +128,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         retriever = Retriever(con, embedder, max_chunks=settings.max_chunks)
         app.state.index_version = index_version(con)
         deps = Deps(
-            model_for=lambda limits: gemini_chat_model(
+            model_for=lambda limits: chat_model(
                 settings, limits.max_output_tokens, limits.timeout_s
             ),
             retriever=retriever,

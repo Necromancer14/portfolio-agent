@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 
 import { expect, test } from "vitest";
 
-import { CITATION_FIELDS, EVENT_ENUMS, EVENT_FIELDS, EVENT_NAMES } from "../lib/types";
+import { EVENT_ENUMS, EVENT_FIELDS, EVENT_NAMES, OBJECT_FIELDS, VERDICTS } from "../lib/types";
 
 // The schema is exported from the backend's Pydantic models (app/api/events.py).
 type Property = { const?: string; enum?: string[] };
@@ -20,7 +20,7 @@ const byEvent = new Map<string, Definition>();
 for (const [defName, def] of Object.entries(schema.$defs)) {
   const tag = def.properties.event?.const;
   if (tag) byEvent.set(tag, def);
-  else expect(defName, `unexpected schema definition. ${REGENERATE}`).toBe("Citation");
+  else expect(defName, `unexpected schema definition. ${REGENERATE}`).toBeOneOf(Object.keys(OBJECT_FIELDS));
 }
 
 // T8.6 (frontend half): lib/types.ts matches the generated schema; fails on drift either way.
@@ -57,8 +57,11 @@ test("T8.6 enum-valued fields have the same allowed values on both sides", () =>
   }
 });
 
-test("T8.6 the citation object has the same fields on both sides", () => {
-  expect(Object.keys(schema.$defs.Citation.properties).sort(), REGENERATE).toEqual(
-    Object.keys(CITATION_FIELDS).sort(),
-  );
+test("T8.6 the objects inside events have the same fields on both sides", () => {
+  for (const [name, fields] of Object.entries(OBJECT_FIELDS)) {
+    expect(Object.keys(schema.$defs[name].properties).sort(), `${name}. ${REGENERATE}`).toEqual(
+      Object.keys(fields).sort(),
+    );
+  }
+  expect(schema.$defs.JobMatchRow.properties.verdict.enum, REGENERATE).toEqual([...VERDICTS]);
 });

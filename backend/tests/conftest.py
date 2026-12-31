@@ -61,9 +61,16 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         action="store_true",
         help="eval tests send LangSmith traces (off by default, to save the trace budget)",
     )
+    parser.addoption(
+        FORCE_GROQ_OPTION,
+        action="store_true",
+        help="eval tests use Groq (GROQ_API_KEY, GROQ_MODEL) for every chat call, paced for its "
+             "free plan; without it they use Gemini alone, never the fallback",
+    )
 
 
 TRACE_OPTION = "--langsmith-trace"
+FORCE_GROQ_OPTION = "--force-groq"
 
 
 def eval_settings(trace: bool) -> Settings:

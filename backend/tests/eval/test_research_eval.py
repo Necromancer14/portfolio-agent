@@ -22,12 +22,13 @@ from pathlib import Path
 
 import pytest
 
-from app.agents.research import ResearchAgent, ResearchReply, gemini_chat_model, langsmith_tracing
+from app.agents.research import ResearchAgent, ResearchReply, langsmith_tracing
 from app.config import Settings
 from app.guards.output import check_numbers, extract_numbers
 from app.retrieval.fuse import Retriever
 from app.retrieval.vectors import GeminiEmbedder
 from tests.conftest import eval_settings
+from tests.eval.groq_pacing import ModelFactory, eval_chat_model
 
 pytestmark = pytest.mark.eval
 
@@ -68,7 +69,9 @@ class Run:
 
 
 class Harness:
-    def __init__(self, settings: Settings, con: sqlite3.Connection) -> None:
+    def __init__(
+        self, settings: Settings, con: sqlite3.Connection, model_for: ModelFactory
+    ) -> None:
         self.settings = settings
         self.con = con
         embedder = GeminiEmbedder(
@@ -76,7 +79,7 @@ class Harness:
         )
         retriever = Retriever(con, embedder, max_chunks=settings.max_chunks)
         # No answer cache: every question is a fresh model call.
-        self.agent = ResearchAgent(retriever, gemini_chat_model(settings))
+        self.agent = ResearchAgent(retriever, model_for(None, None))
 
     def ask(self, question: str) -> Run:
         with langsmith_tracing(self.settings):
@@ -102,7 +105,8 @@ def harness(request: pytest.FixtureRequest) -> Iterator[Harness]:
     if settings.gemini_api_key.get_secret_value() in ("", "test-key"):
         pytest.fail("research evals need a real GEMINI_API_KEY in backend/.env")
     con = sqlite3.connect(f"file:{INDEX.as_posix()}?mode=ro", uri=True)
-    yield Harness(settings, con)
+    model_for = eval_chat_model(settings, request.config.getoption("--force-groq"))
+    yield Harness(settings, con, model_for)
     con.close()
 
 

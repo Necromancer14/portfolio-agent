@@ -194,12 +194,13 @@ test("the input is disabled while streaming and enabled again after final", asyn
   await waitFor(() => expect(input.disabled).toBe(false));
 });
 
-test("starter questions: one per specialist, clicking one asks it", async () => {
+test("starter questions: only the specialists that work, clicking one asks it", async () => {
   const stream = controlledResponse();
   const fetchFn = vi.fn().mockResolvedValue(stream.response);
   render(<Chat apiUrl="http://api.test" fetchFn={fetchFn} />);
   const starters = within(screen.getByRole("group", { name: /try asking/i })).getAllByRole("button");
-  expect(starters).toHaveLength(5);
+  expect(starters).toHaveLength(2);
+  expect(starters.map((b) => b.textContent).join(" ")).not.toMatch(/github|invoice|book a call/i);
   const label = starters[0].textContent ?? "";
   await act(async () => {
     fireEvent.click(starters[0]);

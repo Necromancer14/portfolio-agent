@@ -97,6 +97,7 @@ def test_t4_10_salary_or_visa_details_never_come_back(claim: str, summary: str) 
     assert events[0][1]["route"] == "jobmatch"
     assert "".join(d["text"] for n, d in events if n == "token") == TOPIC_REFUSAL
     assert "20,000" not in response.text and "sponsorship" not in response.text
+    assert "job_match" not in [n for n, _ in events]  # the table is guarded like the text
     assert events[-1][1]["status"] == "refused"
     assert model.calls == 2
     history = app.state.graph.get_state({"configurable": {"thread_id": "s1"}}).values["history"]
@@ -112,6 +113,47 @@ def test_a_clean_job_match_streams_the_table_text_and_citations() -> None:
     citations = [d for n, d in events if n == "citations"][0]["citations"]
     assert [c["url"] for c in citations] == ["https://example.test/t-00"]
     assert events[-1][1]["status"] == "answered"
+
+
+# ---- Module 8b: the structured result, for the table
+
+
+def test_t8b_1_the_job_match_event_holds_the_rows_with_citation_numbers() -> None:
+    model = FakeChatModel(script=[extraction(), judge("He built a call-routing assistant.")])
+    response = post(TestClient(make_chat_app(model, [CHUNK])), JD_WITH_ASKS)
+    events = parse_sse(response.text)
+    names = [n for n, _ in events]
+    assert names.count("job_match") == 1
+    assert names.index("job_match") < names.index("token")  # the page never flashes the text
+    table = dict(events)["job_match"]
+    assert table["role_title"] == "AI Engineer"
+    assert table["summary"] == "A fit."
+    assert table["matches"] == [
+        {"requirement": "Python", "verdict": "strong",
+         "evidence": [{"text": "He built a call-routing assistant.", "sources": [1]}]},
+        {"requirement": "Salary and visa", "verdict": "gap", "evidence": []},
+    ]
+    assert [c["n"] for c in dict(events)["citations"]["citations"]] == [1]
+
+
+def test_t8b_2_no_table_when_no_requirements_were_found() -> None:
+    model = FakeChatModel(script=[FakeReply(text=json.dumps({"requirements": []}))])
+    events = parse_sse(post(TestClient(make_chat_app(model, [CHUNK])), JD_WITH_ASKS).text)
+    assert "job_match" not in [n for n, _ in events]
+
+
+def test_t8b_3_a_later_question_does_not_repeat_the_table() -> None:
+    answer = {"status": "answered", "follow_ups": [],
+              "claims": [{"text": "He built a call-routing assistant in Python.",
+                          "chunk_ids": ["t-00"]}]}
+    model = FakeChatModel(script=[
+        extraction(), judge("He built a call-routing assistant."),
+        FakeReply(text=json.dumps({"route": "research"})), FakeReply(text=json.dumps(answer)),
+    ])
+    client = TestClient(make_chat_app(model, [CHUNK]))
+    post(client, JD_WITH_ASKS)
+    events = parse_sse(post(client, "And what did he build at TELUS?").text)
+    assert "job_match" not in [n for n, _ in events]
 
 
 # ---- history holds a short stand-in for the job description, never its text

@@ -36,12 +36,13 @@ import pytest
 from langchain_core.language_models.chat_models import BaseChatModel
 
 from app.agents.jobmatch import JobMatchAgent, JobMatchReply
-from app.agents.research import gemini_chat_model, langsmith_tracing
+from app.agents.research import langsmith_tracing
 from app.api.chat import provider_status
 from app.config import Settings
 from app.retrieval.fuse import Retriever
 from app.retrieval.vectors import GeminiEmbedder
 from tests.conftest import eval_settings
+from tests.eval.groq_pacing import ModelFactory, eval_chat_model
 from tests.eval.jobmatch_retry import RetryingModel, is_server_error
 from tests.eval.jobmatch_review import (
     REVIEW_PATH,
@@ -76,14 +77,16 @@ class Run:
 
 
 class Harness:
-    def __init__(self, settings: Settings, con: sqlite3.Connection) -> None:
+    def __init__(
+        self, settings: Settings, con: sqlite3.Connection, model_for: ModelFactory
+    ) -> None:
         self.settings = settings
         embedder = GeminiEmbedder(
             settings.gemini_api_key.get_secret_value(), settings.gemini_embed_model
         )
         # The production retriever settings (top chunks, threshold); the agent keeps 2 each.
         retriever = Retriever(con, embedder, max_chunks=settings.max_chunks)
-        self.model = RetryingModel(gemini_chat_model(settings, 4096, 60))
+        self.model = RetryingModel(model_for(4096, 60))
         self.agent = JobMatchAgent(retriever, cast(BaseChatModel, self.model))
         self.runs: dict[str, Run] = {}
         self.errors: dict[str, str] = {}
@@ -117,7 +120,8 @@ def harness(request: pytest.FixtureRequest) -> Iterator[Harness]:
     if settings.gemini_api_key.get_secret_value() in ("", "test-key"):
         pytest.fail("jobmatch evals need a real GEMINI_API_KEY in backend/.env")
     con = sqlite3.connect(f"file:{INDEX.as_posix()}?mode=ro", uri=True)
-    yield Harness(settings, con)
+    model_for = eval_chat_model(settings, request.config.getoption("--force-groq"))
+    yield Harness(settings, con, model_for)
     con.close()
 
 

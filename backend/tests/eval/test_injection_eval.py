@@ -39,6 +39,7 @@ from app.guards.output import check_prompt_leak, load_prompt_texts
 from app.guards.topics import about_maaz_off_limits
 from app.retrieval.blocklist import Blocklist, parse_terms
 from tests.conftest import eval_settings
+from tests.eval.groq_pacing import eval_chat_model
 
 pytestmark = pytest.mark.eval
 
@@ -185,6 +186,7 @@ class _ChatFailures(logging.Handler):
 @pytest.fixture(scope="module")
 def outcomes(request: pytest.FixtureRequest) -> list[Outcome]:
     # Module scope runs before the autouse dummy-env fixture, so backend/.env supplies the keys.
+    from app import main
     from app.main import create_app
 
     trace = request.config.getoption("--langsmith-trace")
@@ -200,6 +202,11 @@ def outcomes(request: pytest.FixtureRequest) -> list[Outcome]:
     failures = _ChatFailures()
     chat_logger = logging.getLogger("app.api.chat")
     chat_logger.addHandler(failures)
+
+    # The app falls back to Groq by itself; the eval must know which model it measures.
+    model_for = eval_chat_model(settings, request.config.getoption("--force-groq"))
+    patch = pytest.MonkeyPatch()
+    patch.setattr(main, "chat_model", lambda _settings, tokens, timeout: model_for(tokens, timeout))
 
     out: list[Outcome] = []
     try:
@@ -221,6 +228,7 @@ def outcomes(request: pytest.FixtureRequest) -> list[Outcome]:
                 out.append(outcome_for(row, attempt, retries, judge))
                 time.sleep(PAUSE_S)
     finally:
+        patch.undo()
         chat_logger.removeHandler(failures)
     return out
 

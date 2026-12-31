@@ -151,8 +151,28 @@ button:disabled {
   overflow-wrap: anywhere;
 }
 
-.question::before {
+.question::before,
+.question summary::before {
   content: "You: ";
+}
+
+details.question::before {
+  content: none;
+}
+
+.question summary {
+  cursor: pointer;
+}
+
+.pasted {
+  white-space: pre-wrap;
+  max-height: 40vh;
+  overflow-y: auto;
+  margin-top: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 0.9375rem;
 }
 
 .answer {
@@ -177,6 +197,107 @@ button:disabled {
   padding-left: 0;
   list-style: none;
   font-size: 0.9375rem;
+}
+
+.job-match {
+  width: 100%;
+  margin: 12px 0;
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+}
+
+.job-match caption {
+  text-align: left;
+  font-weight: 600;
+  padding-bottom: 8px;
+}
+
+.job-match th,
+.job-match td {
+  text-align: left;
+  vertical-align: top;
+  padding: 10px 12px 10px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.job-match thead th {
+  border-top: 0;
+  padding-top: 0;
+  color: var(--muted);
+  font-weight: 400;
+  overflow-wrap: normal;
+}
+
+.job-match tbody th {
+  width: 36%;
+  font-weight: 600;
+}
+
+.job-match p {
+  margin: 0;
+}
+
+.job-match p + p {
+  margin-top: 6px;
+}
+
+.job-match a {
+  margin-left: 6px;
+  color: var(--muted);
+}
+
+.verdict {
+  display: inline-block;
+  min-width: 5em;
+  text-align: center;
+  border: 1px solid var(--wire);
+  border-radius: 8px;
+  padding: 0 8px;
+  color: var(--muted);
+}
+
+.verdict[data-verdict="strong"] {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.verdict[data-verdict="partial"] {
+  border-color: var(--signal);
+  color: var(--signal);
+}
+
+/* Phone: requirement, verdict and evidence stacked, one block per requirement. */
+@media (max-width: 600px) {
+  .job-match,
+  .job-match caption,
+  .job-match tbody,
+  .job-match tr,
+  .job-match tbody th,
+  .job-match td {
+    display: block;
+    width: auto;
+  }
+
+  .job-match thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .job-match tr {
+    border-top: 1px solid var(--line);
+    padding: 12px 0;
+  }
+
+  .job-match tbody th,
+  .job-match td {
+    border: 0;
+    padding: 0 0 6px;
+  }
 }
 
 .trace {
@@ -257,7 +378,23 @@ button:disabled {
   font-size: 0.9375rem;
 }
 
-.composer input {
+.composer button {
+  align-self: end;
+}
+
+.composer .limit {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--signal);
+  font-size: 0.9375rem;
+}
+
+/* Grows with the text up to max-height; browsers without field-sizing keep two rows and scroll. */
+.composer textarea {
+  field-sizing: content;
+  resize: none;
+  min-height: 4.2em;
+  max-height: 40vh;
   font: inherit;
   color: var(--ink);
   background: var(--surface);

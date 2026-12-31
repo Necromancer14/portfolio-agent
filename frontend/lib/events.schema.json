@@ -71,6 +71,27 @@
       "title": "ErrorEvent",
       "type": "object"
     },
+    "EvidenceItem": {
+      "properties": {
+        "sources": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Sources",
+          "type": "array"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "sources"
+      ],
+      "title": "EvidenceItem",
+      "type": "object"
+    },
     "FinalEvent": {
       "properties": {
         "cost_usd": {
@@ -110,6 +131,78 @@
         "ms"
       ],
       "title": "FinalEvent",
+      "type": "object"
+    },
+    "JobMatchEvent": {
+      "description": "The job match as data, for the table (Module 8b). Sent before the tokens, which carry\nthe same result as text for a client that does not know this event.",
+      "properties": {
+        "event": {
+          "const": "job_match",
+          "default": "job_match",
+          "title": "Event",
+          "type": "string"
+        },
+        "matches": {
+          "items": {
+            "$ref": "#/$defs/JobMatchRow"
+          },
+          "title": "Matches",
+          "type": "array"
+        },
+        "role_title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Role Title"
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string"
+        }
+      },
+      "required": [
+        "event",
+        "role_title",
+        "summary",
+        "matches"
+      ],
+      "title": "JobMatchEvent",
+      "type": "object"
+    },
+    "JobMatchRow": {
+      "properties": {
+        "evidence": {
+          "items": {
+            "$ref": "#/$defs/EvidenceItem"
+          },
+          "title": "Evidence",
+          "type": "array"
+        },
+        "requirement": {
+          "title": "Requirement",
+          "type": "string"
+        },
+        "verdict": {
+          "enum": [
+            "strong",
+            "partial",
+            "gap"
+          ],
+          "title": "Verdict",
+          "type": "string"
+        }
+      },
+      "required": [
+        "requirement",
+        "verdict",
+        "evidence"
+      ],
+      "title": "JobMatchRow",
       "type": "object"
     },
     "RouteEvent": {
@@ -224,6 +317,7 @@
       "citations": "#/$defs/CitationsEvent",
       "error": "#/$defs/ErrorEvent",
       "final": "#/$defs/FinalEvent",
+      "job_match": "#/$defs/JobMatchEvent",
       "route": "#/$defs/RouteEvent",
       "step": "#/$defs/StepEvent",
       "token": "#/$defs/TokenEvent"
@@ -242,6 +336,9 @@
     },
     {
       "$ref": "#/$defs/CitationsEvent"
+    },
+    {
+      "$ref": "#/$defs/JobMatchEvent"
     },
     {
       "$ref": "#/$defs/FinalEvent"
