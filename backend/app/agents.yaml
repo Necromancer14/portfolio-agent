@@ -40,7 +40,7 @@ rules:
 agents:
   research:
     handler: research
-    description: Questions about Maaz's experience, roles, projects, skills, education, results and availability.
+    description: Questions about Maaz's experience, roles, projects, skills, education, results and availability, and about how anything he built works, such as his agents or Invoice Desk.
     model: primary
     prompt: prompts/research.md
     tools: []
@@ -69,7 +69,7 @@ agents:
       timeout_s: 20
   invoice:
     handler: stub
-    description: Trying the Invoice Desk demo on a sample invoice.
+    description: Only a request to run the Invoice Desk demo on an invoice now. What Invoice Desk is, solves or does with an invoice is research.
     model: primary
     tools: []
     limits:
