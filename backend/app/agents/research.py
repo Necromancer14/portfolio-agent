@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import cache
+from itertools import zip_longest
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
@@ -36,6 +37,7 @@ from app.guards.output import check_citations, check_numbers
 from app.guards.redact import redacting_client
 from app.retrieval.chunk import Chunk
 from app.retrieval.fuse import Retrieval
+from app.retrieval.names import Names
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +95,7 @@ def history_messages(history: History) -> list[BaseMessage]:
     return messages
 
 
+NO_NAMES = Names()
 _REFERS_BACK = frozenset(
     "it its that this those these they them their there then both one ones same other another "
     "more else also instead former latter first second".split()
@@ -101,17 +104,53 @@ _CONTINUES = re.compile(r"\s*(?:and|but|so|or|what about|how about)\b", re.IGNOR
 _HIS_NAMES = frozenset({"Maaz", "Mahmood", "Fazal", "I"})
 
 
-def stands_alone(question: str) -> bool:
-    """True when the question needs no earlier turn: it names something (a capitalised word that
-    is not the first word or his own name) and does not refer back. Live finding: "What did Maaz
-    build at TELUS?" was answered on its own, but the model abstained every time it came after a
-    question about Azure. When unsure this is False, and the history is sent."""
+def stands_alone(question: str, names: Names = NO_NAMES) -> bool:
+    """True when the question needs no earlier turn: it names something (one of `names`, in any
+    case, or a capitalised word that is not the first word or his own name) and does not refer
+    back. Live finding: "What did Maaz build at TELUS?" was answered on its own, but the model
+    abstained every time it came after a question about Azure. When unsure this is False, and
+    the history is sent."""
     words = re.findall(r"\w+", question)
     if len(words) < 4 or _CONTINUES.match(question):
         return False
     if any(w.lower() in _REFERS_BACK for w in words):
         return False
+    if names.in_question(question):
+        return True
     return any(w not in _HIS_NAMES and w != w.lower() for w in words[1:])
+
+
+def topic_of(history: History, names: Names) -> str:
+    """What a follow-up such as "What were the results?" is about, as text to search with: the
+    questions since the last one that stands alone, plus the projects the last answer names
+    when those questions name none."""
+    questions: list[str] = []
+    for turn in reversed(history):
+        questions.insert(0, str(turn["question"]))
+        if stands_alone(questions[0], names):
+            break
+    topic = " ".join(questions)
+    if history and not names.projects_in(topic):
+        projects = names.projects_in(str(history[-1]["answer"]))
+        topic = " ".join([topic, *projects[:2]])
+    return topic
+
+
+def merge(first: Retrieval, second: Retrieval) -> Retrieval:
+    """Two searches as one: all their chunks in turn, without repeats. Cutting the list lost
+    the certifications when they were asked for after TELUS."""
+    scores = {s.chunk_id: s for r in (second, first) for s in r.scores}
+    chunks: dict[str, Chunk] = {}
+    for pair in zip_longest(first.chunks, second.chunks):
+        for chunk in pair:
+            if chunk is not None:
+                chunks.setdefault(chunk.id, chunk)
+    return Retrieval(
+        list(chunks.values()),
+        max(first.best_cosine, second.best_cosine),
+        [scores[i] for i in chunks if i in scores],
+        keyword_only=first.keyword_only or second.keyword_only,
+    )
 
 
 def build_messages(
@@ -447,6 +486,7 @@ class ResearchAgent:
         index_version: str = "",
         budget: BudgetLike | None = None,
         system: str | None = None,
+        names: Names = NO_NAMES,
     ) -> None:
         self._retriever = retriever
         self._model = model
@@ -454,12 +494,13 @@ class ResearchAgent:
         self._index_version = index_version
         self._budget = budget
         self._system = system
+        self._names = names
 
     def ask(self, question: str, history: History = ()) -> ResearchReply:
         """Answer `question`. A question that stands alone is answered without the earlier turns.
         Any other sees them, and skips the answer cache (its key is the question alone).
         Raises BudgetExceeded, before any model call, when today's budget is used up."""
-        if stands_alone(question):
+        if stands_alone(question, self._names):
             history = ()
         cache = self._cache if not history else None
         if cache is not None:
@@ -472,6 +513,15 @@ class ResearchAgent:
             cache.put(question, self._index_version, answer)
         return reply_for(answer, trace)
 
+    def _retrieve(self, args: tuple[str, History]) -> Retrieval:
+        """A follow-up is searched with its topic and by itself: it may also be a new topic."""
+        question, history = args
+        alone = self._retriever.retrieve(question)
+        if not history:
+            return alone
+        topic = topic_of(history, self._names)
+        return merge(self._retriever.retrieve(f"{topic} {question}"), alone)
+
     def _answer(
         self, question: str, history: History, trace: list[TraceEvent]
     ) -> tuple[Answer, bool]:
@@ -480,8 +530,8 @@ class ResearchAgent:
         Appends retrieve, model and check events to `trace`. Retrieve, model and check run as
         named runnables, so a LangSmith trace shows them as steps."""
         start = time.perf_counter()
-        retrieval: Retrieval = RunnableLambda(self._retriever.retrieve, name="retrieve").invoke(
-            question
+        retrieval: Retrieval = RunnableLambda(self._retrieve, name="retrieve").invoke(
+            (question, history)
         )
         trace.append(
             TraceEvent(

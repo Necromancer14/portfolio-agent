@@ -24,6 +24,7 @@ from app.guards.redact import TraceCounter, TraceGate, trace_callbacks, untraced
 from app.guards.topics import OffLimits, about_maaz_off_limits
 from app.retrieval.blocklist import Blocklist, parse_terms
 from app.retrieval.fuse import Retriever
+from app.retrieval.names import load_names
 from app.retrieval.vectors import GeminiEmbedder
 
 GLOBAL_TRACING_SWITCHES = ("LANGSMITH_TRACING", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING",
@@ -142,6 +143,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             retriever=retriever,
             cache=AnswerCache(engine),
             index_version=app.state.index_version,
+            names=load_names(con),
             budget=Budget(engine, settings.daily_token_budget),
             tools={},  # tool implementations land with their modules (5, 6, 7)
             max_tool_calls=settings.max_tool_calls,

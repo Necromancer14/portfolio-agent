@@ -28,6 +28,7 @@ from pydantic import (
 from app.agents.jobmatch import JobMatchAgent
 from app.agents.research import (
     CONTACT_URL,
+    NO_NAMES,
     AnswerCache,
     ResearchAgent,
     RetrieverLike,
@@ -37,6 +38,7 @@ from app.agents.research import (
 )
 from app.budget import BudgetExceeded, BudgetLike
 from app.graph.state import RunState, last_turns
+from app.retrieval.names import Names
 
 APP_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_AGENTS_PATH = APP_DIR / "agents.yaml"
@@ -204,6 +206,7 @@ class Deps:
     retriever: RetrieverLike
     cache: AnswerCache | None = None
     index_version: str = ""
+    names: Names = NO_NAMES  # names in the index, to tell what a question is about
     budget: BudgetLike | None = None
     tools: Mapping[str, BaseTool] = field(default_factory=dict)  # implementations by name
     max_tool_calls: int = 3
@@ -272,6 +275,7 @@ def _research_graph(
         index_version=deps.index_version,
         budget=deps.budget,
         system=cfg.prompt_path.read_text(encoding="utf-8"),
+        names=deps.names,
     )
 
     def answer(state: RunState) -> RunState:
