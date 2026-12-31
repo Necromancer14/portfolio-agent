@@ -2,21 +2,28 @@
 
 import json
 import re
+import sqlite3
+from pathlib import Path
 from typing import Any
 
 import pytest
 from langchain_core.messages import BaseMessage
 
 from app.agents.jobmatch import (
+    HISTORY_QUERY,
     MAX_JD_WORDS,
     MAX_REQUIREMENTS,
+    Extraction,
     JobMatchAgent,
     cut_words,
+    without_plans,
 )
 from app.budget import BudgetExceeded
 from app.retrieval.chunk import Chunk
 from app.retrieval.fuse import Retrieval
 from tests.fakes import FakeChatModel, FakeReply
+
+INDEX = Path(__file__).resolve().parents[2] / "content" / "index.sqlite"
 
 
 def chunk(cid: str, text: str) -> Chunk:
@@ -286,3 +293,66 @@ def test_iqama_is_never_listed_as_a_requirement() -> None:
     reply = JobMatchAgent(MapRetriever({"Python": [PY]}), model).run("jd")
     assert [m.requirement for m in reply.result.matches] == ["Python"]
     assert "iqama" not in reply.message.lower()
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["Send your CV and your GitHub", "Please submit your resume", "Apply with a CV",
+     "Share your updated portfolio"],
+)
+def test_how_to_apply_is_not_a_requirement(line: str) -> None:
+    assert Extraction(requirements=["Python", line]).requirements == ["Python"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["Provide application support", "Share knowledge with your team", "Send email campaigns",
+     "Experience with GitHub Actions", "Build a CV parsing pipeline"],
+)
+def test_real_requirements_are_kept(line: str) -> None:
+    assert Extraction(requirements=[line]).requirements == [line]
+
+
+def test_a_requirement_with_years_also_gets_the_job_history() -> None:
+    """The dated roles ranked too low for "4+ years of UiPath" and never reached the judge."""
+    tools, roles = chunk("c-tools", "Uses UiPath."), chunk("c-roles", "RPA Developer, 2020-2026.")
+    reqs = ["4+ years of UiPath", "3 years of SQL", "UiPath", "9 years of COBOL"]
+    retriever = MapRetriever({reqs[0]: [tools], reqs[1]: [roles], reqs[2]: [tools],
+                              HISTORY_QUERY: [roles]})
+    model = FakeChatModel(script=[extraction(reqs), judged([match(r, "gap") for r in reqs[:3]])])
+    JobMatchAgent(retriever, model).run("jd")
+    sent = human_text(model.inputs[1])
+    assert "1. 4+ years of UiPath (chunks: c-tools, c-roles)" in sent
+    assert "2. 3 years of SQL (chunks: c-roles)" in sent  # not listed twice
+    assert "3. UiPath (chunks: c-tools)" in sent
+    assert "COBOL" not in sent  # nothing found for the skill itself: still a gap
+    assert retriever.calls.count(HISTORY_QUERY) == 1
+
+
+def test_plans_are_not_shown_to_the_judge() -> None:
+    """The judge reported "Run the evaluation set in CI" (a plan on the site) as experience."""
+    whole = (
+        "### Prove it works\n\nPractices I follow\n\n- Build the answer key first.\n\n"
+        "At larger scale, I would add\n\n- Run the evaluation set in CI.\n\n"
+        "Applied in: Invoice Desk\n\n### Next pattern\n\nPractices I follow\n\n- Cap tool calls."
+        "\n\nAt larger scale, I would add\n\n- Queues for parallel runs."
+    )
+    tail = "and keep rollback.\n- Swap the provider.\n\nApplied in: Workbay\n\n### More\n\nText."
+    kept = without_plans(chunk("c", whole)).text
+    for text in ("Build the answer key", "Applied in: Invoice Desk", "Cap tool calls"):
+        assert text in kept
+    assert "in CI" not in kept and "Queues" not in kept
+    assert without_plans(chunk("c", tail)).text == "Applied in: Workbay\n\n### More\n\nText."
+    normal = "### A\n\nPractices I follow\n\n- One.\n\nApplied in: X"
+    assert without_plans(chunk("c", normal)).text == normal
+    assert without_plans(PY) == PY
+
+
+def test_no_plan_from_the_committed_index_reaches_the_judge() -> None:
+    con = sqlite3.connect(INDEX)
+    rows = con.execute("select id, text from chunks where text like '%Applied in:%'").fetchall()
+    con.close()
+    assert rows
+    for cid, text in rows:
+        kept = without_plans(chunk(cid, text)).text
+        assert "I would add" not in kept, cid

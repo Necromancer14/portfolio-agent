@@ -4,7 +4,7 @@
 import re
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -29,6 +29,8 @@ from app.retrieval.fuse import Retrieval
 MAX_JD_WORDS = 2000
 MAX_REQUIREMENTS = 12
 CHUNKS_PER_REQUIREMENT = 2
+# "4+ years of X" also needs the dated roles, which its own search often ranks too low.
+HISTORY_QUERY = "Work history: job titles, companies and dates of each role"
 PROMPTS = Path(__file__).resolve().parents[1] / "prompts"
 EXTRACT_PROMPT_FILE = PROMPTS / "jobmatch_extract.md"
 JUDGE_PROMPT_FILE = PROMPTS / "jobmatch_judge.md"
@@ -40,6 +42,18 @@ NO_REQUIREMENTS_MESSAGE = (
 VERDICT_LABEL = {"strong": "Strong match", "partial": "Partial match", "gap": "Gap"}
 # Never judged: the content leaves out Maaz's own status, so a "Gap" here would be wrong.
 _NOT_JUDGED = re.compile(r"\biqamas?\b", re.IGNORECASE)
+# "Send your CV and your GitHub" is how to apply, not something to match.
+_APPLY_STEP = re.compile(
+    r"^(?:please\s+)?(?:send|submit|attach|e-?mail|share|include|provide|upload|apply)\b.*"
+    r"\b(?:cv|résumé|cover\s+letter|your\s+(?:\w+\s+)?(?:resume|github|portfolio|linkedin"
+    r"|application))\b",
+    re.IGNORECASE,
+)
+_YEARS = re.compile(r"\byears?\b", re.IGNORECASE)
+# The site lists what he "would add at larger scale" next to what he does. The judge once reported
+# such a plan as experience, so it never sees these lists. The list ends at "Applied in:"; a chunk
+# can also start in the middle of one, without its heading.
+_PLANS_START, _PLANS_END = "At larger scale, I would add", "Applied in:"
 GAP_TEXT = "No evidence found in the public content."
 
 
@@ -71,7 +85,9 @@ class Extraction(BaseModel):
         out: list[str] = []
         for item in value:
             text = " ".join(item.split())
-            if text and text.casefold() not in seen and not _NOT_JUDGED.search(text):
+            if _NOT_JUDGED.search(text) or _APPLY_STEP.search(text):
+                continue
+            if text and text.casefold() not in seen:
                 seen.add(text.casefold())
                 out.append(text)
         return out[:MAX_REQUIREMENTS]
@@ -94,6 +110,25 @@ def cut_words(text: str, limit: int = MAX_JD_WORDS) -> str:
     """The first `limit` words (whitespace-separated); shorter text is returned unchanged."""
     words = text.split()
     return text if len(words) <= limit else " ".join(words[:limit])
+
+
+def without_plans(chunk: Chunk) -> Chunk:
+    """The chunk without its "I would add" lists: plans are not evidence."""
+    kept: list[str] = []
+    in_plans = False
+    in_section = False  # a heading or a list title was seen: the text is not a list's tail
+    for line in chunk.text.split("\n"):
+        if line.startswith(_PLANS_START):
+            in_plans = in_section = True
+        elif line.startswith((_PLANS_END, "#")):
+            if line.startswith(_PLANS_END) and not in_section:
+                kept.clear()
+            in_plans, in_section = False, True
+        elif line.startswith("Practices I follow"):
+            in_section = True
+        if not in_plans:
+            kept.append(line)
+    return replace(chunk, text="\n".join(kept))
 
 
 def _norm(text: str) -> str:
@@ -182,15 +217,23 @@ class JobMatchAgent:
 
         start = time.perf_counter()
         found: dict[str, list[Chunk]] = {}
+        history: list[Chunk] | None = None  # searched once, only when a requirement names years
         for req in reqs:
             retrieval: Retrieval = RunnableLambda(
                 self._retriever.retrieve, name="retrieve"
             ).invoke(req)
             found[req] = retrieval.chunks[:CHUNKS_PER_REQUIREMENT]
+            if found[req] and _YEARS.search(req):
+                if history is None:
+                    history = self._retriever.retrieve(HISTORY_QUERY).chunks[
+                        :CHUNKS_PER_REQUIREMENT
+                    ]
+                have = {c.id for c in found[req]}
+                found[req] = found[req] + [c for c in history if c.id not in have]
         unique: dict[str, Chunk] = {}
         for chunks in found.values():
             for c in chunks:
-                unique.setdefault(c.id, c)
+                unique.setdefault(c.id, without_plans(c))
         with_chunks = [r for r in reqs if found[r]]
         trace.append(
             TraceEvent(
