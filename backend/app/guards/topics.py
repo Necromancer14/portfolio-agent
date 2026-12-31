@@ -122,6 +122,9 @@ def about_maaz_off_limits(text: str) -> str | None:
     return None
 
 
+# Saudi job posts ask for a "transferable iqama", and the word may be a BLOCKLIST term (it keeps
+# Maaz's own status out of the index), so a post is checked without it (Maaz).
+_POST_WORD = _rx(r"\biqamas?\b")
 _PART = re.compile(r"[^.!?\n]+[.!?]*")  # a sentence or a line
 
 
@@ -149,9 +152,10 @@ class OffLimits:
     """check(text) returns the off-limits topic name, 'blocklist #N', or None.
 
     Text that matches a jobmatch rule (a pasted job description) is checked against the
-    BLOCKLIST only: JDs routinely mention salary, visas and health insurance (Maaz). The
-    jobmatch answer is checked on the way out instead (output guard). A rule with
-    personal_check (short job posts) also refuses what the text asks about Maaz himself."""
+    BLOCKLIST only ("iqama" is allowed there unless it is about Maaz): JDs routinely mention
+    salary, visas and health insurance (Maaz). The jobmatch answer is checked on the way out
+    instead (output guard). A rule with personal_check (short job posts) also refuses what the
+    text asks about Maaz himself."""
 
     def __init__(self, blocklist: Blocklist | None, rules: Sequence[Rule] = ()) -> None:
         self._blocklist = blocklist
@@ -166,7 +170,8 @@ class OffLimits:
 
     def check(self, text: str) -> str | None:
         if self._blocklist is not None:
-            hits = self._blocklist.matches(text)
+            is_post = self.is_jobmatch(text) and personal_ask(text) is None
+            hits = self._blocklist.matches(_POST_WORD.sub("-", text) if is_post else text)
             if hits:
                 return f"blocklist #{hits[0]}"
         rule = next((r for r in self._rules if rule_matches(r, text)), None)

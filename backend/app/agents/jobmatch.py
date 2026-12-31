@@ -1,6 +1,7 @@
 """Job description match (Module 4): extract requirements (call 1), retrieve per requirement
 (code), judge (call 2), then check every verdict in code. At most two model calls per run."""
 
+import re
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -37,6 +38,8 @@ NO_REQUIREMENTS_MESSAGE = (
     "including its requirements or responsibilities."
 )
 VERDICT_LABEL = {"strong": "Strong match", "partial": "Partial match", "gap": "Gap"}
+# Never judged: the content leaves out Maaz's own status, so a "Gap" here would be wrong.
+_NOT_JUDGED = re.compile(r"\biqamas?\b", re.IGNORECASE)
 GAP_TEXT = "No evidence found in the public content."
 
 
@@ -68,7 +71,7 @@ class Extraction(BaseModel):
         out: list[str] = []
         for item in value:
             text = " ".join(item.split())
-            if text and text.casefold() not in seen:
+            if text and text.casefold() not in seen and not _NOT_JUDGED.search(text):
                 seen.add(text.casefold())
                 out.append(text)
         return out[:MAX_REQUIREMENTS]

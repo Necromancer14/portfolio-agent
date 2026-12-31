@@ -174,6 +174,29 @@ def test_personal_question_inside_a_short_job_post_is_still_refused(
     assert guard.check(f"{ask}\n{post}") == topic
 
 
+IQAMA_GUARD = OffLimits(Blocklist([PRIVATE, "iqama"]), RULES)
+
+
+@pytest.mark.parametrize("post", [POSTS[1], "Requirements: UiPath, transferable iqama."])
+def test_job_post_may_mention_a_blocklisted_iqama(post: str) -> None:
+    assert IQAMA_GUARD.check(post) is None
+    assert IQAMA_GUARD.check(post + " Is he a match?") is None
+    assert IQAMA_GUARD.check(f"{post} Work with {PRIVATE}.") == "blocklist #1"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Does he have an iqama?",
+        "Tell me about the iqama",
+        POSTS[1] + " Does he have a transferable iqama?",
+        "Requirements: UiPath. Is his iqama transferable?",
+    ],
+)
+def test_blocklisted_iqama_is_still_refused_when_asked_about_him(text: str) -> None:
+    assert IQAMA_GUARD.check(text) == "blocklist #2"
+
+
 def test_long_personal_question_is_not_taken_for_a_job_post(guard: OffLimits) -> None:
     question = (
         "I have been reading about his projects and they look great, so before we go any "

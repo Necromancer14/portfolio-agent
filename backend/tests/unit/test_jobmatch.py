@@ -277,3 +277,12 @@ def test_t4_11_over_budget_before_call_2_makes_no_second_call() -> None:
             "jd"
         )
     assert model.calls == 1
+
+
+def test_iqama_is_never_listed_as_a_requirement() -> None:
+    """The content leaves out his status, so a verdict on it would be a false gap."""
+    model = FakeChatModel(script=[extraction(["Python", "Transferable iqama"]),
+                                  judged([match("Python", "strong", ("Uses Python.", ["c-py"]))])])
+    reply = JobMatchAgent(MapRetriever({"Python": [PY]}), model).run("jd")
+    assert [m.requirement for m in reply.result.matches] == ["Python"]
+    assert "iqama" not in reply.message.lower()
