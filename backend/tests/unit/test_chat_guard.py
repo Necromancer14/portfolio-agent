@@ -112,7 +112,9 @@ def test_t9_7_answer_repeating_the_prompt_is_never_streamed() -> None:
     assert guard_steps[0]["detail"] == "prompt leak"
     first_token = next(i for i, (n, _) in enumerate(events) if n == "token")
     assert events.index(("step", guard_steps[0])) < first_token
-    assert [d for n, d in events if n == "citations"] == [{"event": "citations", "citations": []}]
+    assert [d for n, d in events if n == "citations"] == [
+        {"event": "citations", "citations": [], "claims": []}  # the blocked text is not in claims
+    ]
     assert events[-1][1]["status"] == "abstained"
 
 

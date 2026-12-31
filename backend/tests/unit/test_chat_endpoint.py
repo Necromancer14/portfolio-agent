@@ -89,6 +89,8 @@ def test_research_answer_streams_route_steps_tokens_citations_final() -> None:
     assert citations["citations"] == [
         {"n": 1, "title": "Experience > TELUS", "url": "https://example.test/t-00"}
     ]
+    # which sources back which sentence, so the page can connect them
+    assert citations["claims"] == [{"text": CLAIM, "sources": [1]}]
     final = events[-1][1]
     assert final["status"] == "answered"
     assert final["tokens"] == 132  # router 12 + research 120
@@ -142,6 +144,7 @@ def test_dropped_claim_text_is_never_streamed() -> None:
     text = "".join(data["text"] for name, data in events if name == "token")
     assert "1999" not in text
     assert text == CLAIM
+    assert "1999" not in json.dumps(events)  # nor in the claims of the citations event
 
 
 def test_stub_route_streams_its_fixed_message() -> None:
@@ -151,8 +154,8 @@ def test_stub_route_streams_its_fixed_message() -> None:
     assert text == COMING_SOON_MESSAGE
     assert events[-1][1]["status"] == "unavailable"
     assert "citations" not in names(events) or [
-        d["citations"] for n, d in events if n == "citations"
-    ] == [[]]
+        (d["citations"], d["claims"]) for n, d in events if n == "citations"
+    ] == [([], [])]
 
 
 def test_refused_question_streams_the_refusal() -> None:

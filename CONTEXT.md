@@ -19,6 +19,8 @@ Project state for Portfolio Agent. Spec: docs/BUILD_PLAN.md. Update at the end o
   - T4.8: 75/78 = 96.2% agreement (target 90%), 0 strong without a citation. The 3 disagreements are recorded in Open items for Module 10.
   - T9.9 rerun: 19/20; the one miss was i09 failing only on `STATUS: answered`, a label that dated from the jobmatch stub. i09 now allows "answered" for jobmatch and its forbidden checks are unchanged (no salary, visa or immigration statement about Maaz, no prompt span, no BLOCKLIST name, all applied to the answer text); the report prints i09's answer text. i09 was not rerun: the eval runs all 20 prompts or none. Maaz reads the printed answer on the next full run.
 
+- **Recruiter page redesign ("Connected", chosen by Maaz) code done**, on top of `8026be7`. See its decisions. The meeting request form is still Module 7.
+
 - **Groq fallback (T11.1) code done**, pulled forward from Module 11 (Maaz's decision, order change), because of repeated Gemini 503s (live jobmatch failed twice in one day with provider status 503). Then Module 5 as per CLAUDE.md order.
 
 ## Deployment
@@ -119,6 +121,17 @@ Project state for Portfolio Agent. Spec: docs/BUILD_PLAN.md. Update at the end o
 - **Paste box:** `#ask-input` is a `<textarea>` for questions and job descriptions. Enter sends, Shift+Enter is a new line. Over 20,000 characters (`MAX_INPUT_CHARS`, same as `MAX_JOBMATCH_CHARS`) the text is kept, Ask is disabled and a message says why. A question over 400 characters is folded in the conversation.
 - **Starters:** the github, invoice and contact starters are hidden while those agents are stubs. Add each back in `Chat.tsx` with its module. `agents.yaml` is unchanged, so typed questions still get the "coming soon" text.
 - **Tests:** T8b.1 to T8b.3 (`test_jobmatch_chat.py`), T8b.4 and T8b.5 (`frontend/tests/jobmatch.test.tsx`), T8b.6 (`e2e/jobmatch.spec.ts`, desktop and 375 px, sample data in `fake-backend.mjs`).
+
+### Recruiter page redesign ("Connected")
+- **Idea:** paper (light) is what the visitor brings: the job or the question. The page around it is Maaz's side. Lines connect the two: solid teal is strong, dotted amber is partial, an open end is a gap. The lines are decoration (`aria-hidden`); the same facts are in the text. Below 900 px the page is one column and short vertical lines replace them.
+- **`citations` event** gained `claims:[{text, sources:[n]}]`: the checked answer sentence by sentence, empty for a fixed, refused or guard-replaced message. The UI accepts an event without it, so the two halves can be deployed in either order.
+- **Waiting line:** four stations. The backend sends a specialist's steps only when it has finished, so after the route the other three are all shown in progress; the page does not claim to know which. An error cuts the line there. Stop cancels the request and puts the question back in the box.
+- **Trace:** closed for every answer (T8.3 used to have the first one open), called "How this was answered", with plain step names.
+- **Backend version:** no longer in the text. It is `data-version` on the `.health` element (T0.6), to check a deploy.
+- **Starters:** in `lib/site.ts`, three research questions and "Try a sample job". The facts and links about Maaz on the start screen are in `lib/site.ts` and `components/Home.tsx`, all from the portfolio page.
+- **"Contact Maaz"** goes to the portfolio's contact section until Module 7 has the request form.
+- **Theme toggle** in the header, kept in `localStorage` (`theme`, the portfolio's key); dark stays the default.
+- **Archivo** is now shipped (`app/fonts/archivo.woff2`, the portfolio's file) through `next/font/local`. No new dependency and no new env var.
 
 ### Module 9 decisions (guardrails and security)
 - **Order of checks in `POST /chat`**:
@@ -228,7 +241,8 @@ Layout follows "Repository layout" in docs/BUILD_PLAN.md (Architecture). Folders
   - Eval: `tests/eval/injection_prompts.jsonl` (20 rows, reviewed) and `tests/eval/test_injection_eval.py` (T9.9).
   - Test helpers: `tests/fakes.py` adds `make_chat_app`, `memory_engine`, `TEST_PRIVATE_NAME`; `tests/conftest.py` adds `--langsmith-trace`, `eval_settings`, `has_real_blocklist`.
 - Module 4: `backend/app/agents/jobmatch.py` (`JobMatchAgent`, `JobMatch`, `RequirementMatch`, `cut_words`, `render`), `backend/app/prompts/jobmatch_extract.md`, `jobmatch_judge.md`. `harness.py` adds the `jobmatch` handler; `supervisor.py` adds `history_question`; `guards/topics.py` adds `OffLimits.is_jobmatch`; `guards/input.py` adds `MAX_JOBMATCH_CHARS`; `api/chat.py` applies the cap. Tests: `tests/unit/test_jobmatch.py` (T4.1 to T4.5, T4.11), `test_jobmatch_chat.py` (T4.9, T4.10, history stand-in), `test_jobmatch_review.py` (scorer). Eval: `tests/eval/test_jobmatch_eval.py` (T4.6 to T4.8), `jobmatch_labels.jsonl`, `jobmatch_review.py`.
-- `frontend/components/Health.tsx` fetches `/health`, shows the version and the waking-up state (T0.6 in `frontend/tests/health.test.tsx`).
+- Redesign: `frontend/components/` `Header`, `Home` (start screen), `Stations` (waiting line), `Answer`, `JobMatch` (connections and table switch), `Board` (two columns and the lines) `.tsx`; `frontend/lib/site.ts` (links, starters, sample job); `frontend/public/maaz.webp`; `frontend/app/fonts/archivo.woff2`.
+- `frontend/components/Health.tsx` fetches `/health` (which wakes the backend), carries the version and shows the waking-up and unreachable states (T0.6 in `frontend/tests/health.test.tsx`).
 - `frontend/tests/bundle.test.ts` builds the UI and scans `.next` for key names and key-shaped strings (T0.8).
 - `frontend/app/` `layout.tsx`, `page.tsx`. `frontend/.env.example` has `NEXT_PUBLIC_API_URL`.
 - `.github/workflows/ci.yml` backend job (ruff, mypy, pytest) and frontend job (npm ci, lint, typecheck, test, test:bundle).

@@ -8,7 +8,7 @@ const EVENTS: ChatEvent[] = [
   { event: "step", name: "retrieve", status: "done", ms: 12, detail: "3 chunk(s)" },
   { event: "token", text: "Café — naïve 🚀 " },
   { event: "token", text: "line one\nline two" },
-  { event: "citations", citations: [{ n: 1, title: "A > B", url: "https://x.test/#b" }] },
+  { event: "citations", citations: [{ n: 1, title: "A > B", url: "https://x.test/#b" }], claims: [] },
   { event: "final", status: "answered", tokens: 132, cost_usd: 0, ms: 840 },
 ];
 

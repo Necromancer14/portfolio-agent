@@ -1,15 +1,15 @@
 import type { Message } from "../lib/chat";
 import type { Citation, Verdict } from "../lib/types";
+import { Cites } from "./Answer";
 
-const VERDICT_LABEL: Record<Verdict, string> = { strong: "Strong", partial: "Partial", gap: "Gap" };
-const GAP_TEXT = "No evidence found in the public content.";
+export const VERDICT_LABEL: Record<Verdict, string> = { strong: "Strong", partial: "Partial", gap: "Gap" };
+export const GAP_TEXT = "No evidence found in the public content.";
 
 type Props = { match: NonNullable<Message["jobMatch"]>; citations: Citation[] };
 
 // One row per requirement. On a phone the CSS stacks the cells of a row, and browsers drop table
 // semantics when `display` changes, so the roles are written out.
 export default function JobMatchTable({ match, citations }: Props) {
-  const byNumber = new Map(citations.map((c) => [c.n, c]));
   return (
     <table className="job-match" role="table">
       <caption>{match.role_title ? `Job match: ${match.role_title}` : "Job match"}</caption>
@@ -42,21 +42,7 @@ export default function JobMatchTable({ match, citations }: Props) {
               {row.evidence.map((item, j) => (
                 <p key={j}>
                   {item.text}
-                  {item.sources.map((n) => {
-                    const source = byNumber.get(n); // the citations arrive just after the table
-                    return source ? (
-                      <a
-                        key={n}
-                        href={source.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        title={source.title}
-                        aria-label={`Source ${n}: ${source.title}`}
-                      >
-                        [{n}]
-                      </a>
-                    ) : null;
-                  })}
+                  <Cites sources={item.sources} citations={citations} />
                 </p>
               ))}
             </td>

@@ -27,7 +27,7 @@ test("T8.8 ask, read and open the trace using only the keyboard", async ({ page 
   await expect(page.getByTestId("trace-totals")).toHaveCount(2);
   await expect(page.locator("#ask-input")).toBeFocused();
 
-  // the second answer's trace is closed; open it with the keyboard
+  // the traces are closed; open the second one with the keyboard
   const second = page.locator("details.trace").nth(1);
   await expect(second).not.toHaveAttribute("open", "");
   await page.keyboard.press("Shift+Tab"); // the previous stop before the input

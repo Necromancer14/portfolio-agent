@@ -46,7 +46,8 @@ def test_every_field_is_required_in_the_schema() -> None:
         RouteEvent(route="research", by="rule"),
         StepEvent(name="retrieve", status="done", ms=3),
         TokenEvent(text="hi"),
-        CitationsEvent(citations=[]),
+        CitationsEvent(citations=[], claims=[]),
+        CitationsEvent(citations=[], claims=[EvidenceItem(text="Built X.", sources=[1])]),
         JobMatchEvent(role_title=None, summary="A fit.", matches=[
             JobMatchRow(requirement="Python", verdict="strong",
                         evidence=[EvidenceItem(text="Built X.", sources=[1])]),

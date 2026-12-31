@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import Chat, { GIVE_UP_AFTER_MS, SLOW_AFTER_MS } from "../components/Chat";
+import { CONTACT_URL, THEME_KEY } from "../lib/site";
+import type { ChatEvent } from "../lib/types";
 import { FINAL, ROUTE, controlledResponse } from "./stream-helpers";
 
 beforeEach(() => {
@@ -14,10 +16,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const box = () => screen.getByRole("textbox") as HTMLTextAreaElement;
+
 async function ask(question: string) {
-  fireEvent.change(screen.getByRole("textbox", { name: /ask/i }), { target: { value: question } });
+  fireEvent.change(box(), { target: { value: question } });
   await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: /^ask$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^(ask|connect it)$/i }));
   });
 }
 
@@ -72,6 +76,7 @@ test("T8.3 step events render trace rows with status and ms", async () => {
       ROUTE,
       { event: "step", name: "research", status: "running", ms: null, detail: null },
       { event: "step", name: "retrieve", status: "done", ms: 12, detail: "3 chunk(s)" },
+      { event: "token", text: "He built " }, // the trace comes with the answer
     ]),
   );
   const retrieve = await screen.findByTestId("step-retrieve");
@@ -105,12 +110,12 @@ test("citations render as numbered links", async () => {
     stream.send([
       ROUTE,
       { event: "token", text: "Answer." },
-      { event: "citations", citations: [{ n: 1, title: "Experience > TELUS", url: "https://x.test/t" }] },
+      { event: "citations", citations: [{ n: 1, title: "Experience > TELUS", url: "https://x.test/t" }], claims: [] },
       FINAL,
     ]);
     stream.close();
   });
-  const link = await screen.findByRole("link", { name: /Experience > TELUS/ });
+  const link = await screen.findByRole("link", { name: /TELUS/ });
   expect(link.getAttribute("href")).toBe("https://x.test/t");
   expect(link.textContent).toMatch(/1/);
 });
@@ -132,7 +137,7 @@ test("T8.4 error event shows a friendly message and a retry button that asks aga
   expect((await screen.findByRole("alert")).textContent).toContain("Please try again");
 
   await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: /retry/i }));
+    fireEvent.click(screen.getByRole("button", { name: /try again/i }));
   });
   expect(fetchFn).toHaveBeenCalledTimes(2);
   expect(JSON.parse(fetchFn.mock.calls[1][1].body as string).question).toBe(
@@ -152,7 +157,7 @@ test("T8.4 a network failure also shows the friendly message", async () => {
   await ask("Anything?");
   const alert = await screen.findByRole("alert");
   expect(alert.textContent).not.toContain("Failed to fetch");
-  expect(screen.getByRole("button", { name: /retry/i })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /try again/i })).toBeTruthy();
 });
 
 // T8.5: unmount during a stream aborts the request, no state update warning.
@@ -185,7 +190,7 @@ test("the input is disabled while streaming and enabled again after final", asyn
   const stream = controlledResponse();
   render(<Chat apiUrl="http://api.test" fetchFn={vi.fn().mockResolvedValue(stream.response)} />);
   await ask("Hello?");
-  const input = screen.getByRole("textbox", { name: /ask/i }) as HTMLInputElement;
+  const input = box();
   expect(input.disabled).toBe(true);
   await act(async () => {
     stream.send([ROUTE, { event: "token", text: "Hi." }, FINAL]);
@@ -198,8 +203,8 @@ test("starter questions: only the specialists that work, clicking one asks it", 
   const stream = controlledResponse();
   const fetchFn = vi.fn().mockResolvedValue(stream.response);
   render(<Chat apiUrl="http://api.test" fetchFn={fetchFn} />);
-  const starters = within(screen.getByRole("group", { name: /try asking/i })).getAllByRole("button");
-  expect(starters).toHaveLength(2);
+  const starters = within(screen.getByRole("group", { name: /quick questions/i })).getAllByRole("button");
+  expect(starters).toHaveLength(3);
   expect(starters.map((b) => b.textContent).join(" ")).not.toMatch(/github|invoice|book a call/i);
   const label = starters[0].textContent ?? "";
   await act(async () => {
@@ -228,10 +233,140 @@ test("a slow answer says so, and a silent backend ends in an error with Retry", 
     await act(async () => vi.advanceTimersByTimeAsync(SLOW_AFTER_MS));
     expect(screen.getByText(/still working/i)).toBeTruthy();
     await act(async () => vi.advanceTimersByTimeAsync(GIVE_UP_AFTER_MS));
-    expect(screen.getByRole("alert").textContent).toMatch(/try again/i);
+    expect(screen.getByRole("alert").textContent).toMatch(/no answer after two minutes/i);
+    expect(screen.getByRole("alert").textContent).toMatch(/your question is still here/i);
     expect(screen.queryByText(/still working/i)).toBeNull();
-    expect(screen.getByRole("button", { name: /retry/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /try again/i })).toBeTruthy();
   } finally {
     vi.useRealTimers();
   }
+});
+
+// ---- the "Connected" page
+
+const states = () =>
+  within(screen.getByRole("list", { name: "Progress" }))
+    .getAllByRole("listitem")
+    .map((li) => li.getAttribute("data-state"));
+
+test("the waiting line shows what is known, and is cut where the request failed", async () => {
+  const stream = controlledResponse();
+  render(<Chat apiUrl="http://api.test" fetchFn={vi.fn().mockResolvedValue(stream.response)} />);
+  await ask("What did he build at TELUS?");
+  expect(states()).toEqual(["now", "next", "next", "next"]);
+  await act(async () => stream.send([ROUTE]));
+  await waitFor(() => expect(states()).toEqual(["done", "now", "now", "now"]));
+  await act(async () => {
+    stream.send([{ event: "error", code: "model_unavailable", message: "Busy. Please try again." }]);
+    stream.close();
+  });
+  await waitFor(() => expect(states()).toEqual(["done", "cut", "next", "next"]));
+});
+
+test("the waiting line goes away when the answer starts", async () => {
+  const stream = controlledResponse();
+  render(<Chat apiUrl="http://api.test" fetchFn={vi.fn().mockResolvedValue(stream.response)} />);
+  await ask("Hello?");
+  await act(async () => stream.send([ROUTE, { event: "token", text: "Hi " }]));
+  await screen.findByTestId("answer");
+  expect(screen.queryByRole("list", { name: "Progress" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+});
+
+test("Stop cancels the request and gives the question back", async () => {
+  const stream = controlledResponse();
+  const fetchFn = vi.fn().mockResolvedValue(stream.response);
+  render(<Chat apiUrl="http://api.test" fetchFn={fetchFn} />);
+  await ask("What did he build at TELUS?");
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  });
+  expect((fetchFn.mock.calls[0][1].signal as AbortSignal).aborted).toBe(true);
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(/next to the proof/i);
+  expect(box().value).toBe("What did he build at TELUS?");
+  expect(box().disabled).toBe(false);
+});
+
+test("every sentence of an answer shows its sources, in the order of the answer", async () => {
+  const stream = controlledResponse();
+  render(<Chat apiUrl="http://api.test" fetchFn={vi.fn().mockResolvedValue(stream.response)} />);
+  await ask("What did he build at TELUS?");
+  await act(async () => {
+    stream.send([
+      ROUTE,
+      { event: "token", text: "He automated orders. It uses APIs." },
+      {
+        event: "citations",
+        citations: [
+          { n: 1, title: "Root > TELUS", url: "https://x.test/t" },
+          { n: 2, title: "Root > Experience", url: "https://x.test/e" },
+        ],
+        claims: [
+          { text: "He automated orders.", sources: [1] },
+          { text: "It uses APIs.", sources: [1, 2] },
+        ],
+      },
+      FINAL,
+    ]);
+    stream.close();
+  });
+  const cites = await within(screen.getByTestId("answer")).findAllByRole("link");
+  expect(cites.map((a) => a.getAttribute("aria-label"))).toEqual([
+    "Source 1: Root > TELUS",
+    "Source 1: Root > TELUS",
+    "Source 2: Root > Experience",
+  ]);
+  const cards = within(screen.getByRole("list", { name: "Sources" })).getAllByRole("link");
+  expect(cards.map((a) => a.textContent)).toEqual([
+    "Source 1, PortfolioTELUS",
+    "Source 2, PortfolioExperience",
+  ]);
+});
+
+test("a backend without claims (deployed later than the page) still shows answer and sources", async () => {
+  const stream = controlledResponse();
+  render(<Chat apiUrl="http://api.test" fetchFn={vi.fn().mockResolvedValue(stream.response)} />);
+  await ask("What did he build at TELUS?");
+  const old = {
+    event: "citations",
+    citations: [{ n: 1, title: "Root > TELUS", url: "https://x.test/t" }],
+  } as unknown as ChatEvent;
+  await act(async () => {
+    stream.send([ROUTE, { event: "token", text: "He automated orders." }, old, FINAL]);
+    stream.close();
+  });
+  await screen.findByRole("link", { name: /TELUS/ });
+  expect(screen.getByTestId("answer").textContent).toBe("He automated orders.");
+});
+
+test("the contact address in a fixed message is a link", async () => {
+  const stream = controlledResponse();
+  render(<Chat apiUrl="http://api.test" fetchFn={vi.fn().mockResolvedValue(stream.response)} />);
+  await ask("What is his favourite colour?");
+  const text = `I can only answer from Maaz's public portfolio. You can ask him directly: ${CONTACT_URL}`;
+  await act(async () => {
+    stream.send([ROUTE, { event: "token", text }, { ...FINAL, status: "abstained" } as ChatEvent]);
+    stream.close();
+  });
+  const link = await within(screen.getByTestId("answer")).findByRole("link", { name: "contact Maaz" });
+  expect(link.getAttribute("href")).toBe(CONTACT_URL);
+});
+
+test("the name in the header goes back to the start", async () => {
+  const stream = controlledResponse();
+  render(<Chat apiUrl="http://api.test" fetchFn={vi.fn().mockResolvedValue(stream.response)} />);
+  await ask("Hello?");
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Back to the start" }));
+  });
+  expect(screen.getByRole("heading", { level: 1 })).toBeTruthy();
+  expect(box().disabled).toBe(false);
+});
+
+test("the visitor's choice of light or dark is kept", () => {
+  document.documentElement.dataset.theme = "dark";
+  render(<Chat apiUrl="http://api.test" fetchFn={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: /dark and light/i }));
+  expect(document.documentElement.dataset.theme).toBe("light");
+  expect(localStorage.getItem(THEME_KEY)).toBe("light");
 });

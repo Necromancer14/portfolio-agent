@@ -41,7 +41,7 @@ test("shows the waking-up state when /health takes more than 3 seconds", async (
     answer();
     await vi.advanceTimersByTimeAsync(0);
   });
-  expect(screen.getByRole("status").textContent).toMatch(/abc1234/);
+  expect(screen.getByRole("status").dataset.version).toBe("abc1234");
   expect(screen.queryByText(/waking up/i)).toBeNull();
 });
 
@@ -53,7 +53,7 @@ test("never shows the waking-up state when /health answers in time", async () =>
     answer();
     await vi.advanceTimersByTimeAsync(0);
   });
-  expect(screen.getByRole("status").textContent).toMatch(/abc1234/);
+  expect(screen.getByRole("status").dataset.version).toBe("abc1234");
   await act(async () => {
     await vi.advanceTimersByTimeAsync(5000);
   });

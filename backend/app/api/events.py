@@ -44,14 +44,16 @@ class Citation(_Wire):
     url: str
 
 
+class EvidenceItem(_Wire):
+    text: str
+    sources: list[int]  # Citation.n of the turn's citations event
+
+
 class CitationsEvent(_Wire):
     event: Literal["citations"] = "citations"
     citations: list[Citation]
-
-
-class EvidenceItem(_Wire):
-    text: str
-    sources: list[int]  # Citation.n of the citations event that follows
+    # the answer sentence by sentence, each with its sources; empty for a fixed message
+    claims: list[EvidenceItem]
 
 
 class JobMatchRow(_Wire):

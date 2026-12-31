@@ -48,6 +48,7 @@ function scriptFor(question) {
         citations: ["Experience", "Projects > Certificate of insurance agent", "Skills"].map(
           (title, i) => ({ n: i + 1, title, url: `http://localhost:${PORT}/source/j-0${i}` }),
         ),
+        claims: [],
       },
       { event: "final", status: "answered", tokens: 1760, cost_usd: 0, ms: 5300 },
     ];
@@ -59,7 +60,7 @@ function scriptFor(question) {
       step("contact", "done", 1),
       { event: "token", text: "This specialist is coming soon. " },
       { event: "token", text: "Please use the contact link." },
-      { event: "citations", citations: [] },
+      { event: "citations", citations: [], claims: [] },
       { event: "final", status: "unavailable", tokens: 0, cost_usd: 0, ms: 5 },
     ];
   }
@@ -77,6 +78,7 @@ function scriptFor(question) {
       citations: [
         { n: 1, title: "Experience > TELUS", url: `http://localhost:${PORT}/source/t-00` },
       ],
+      claims: [{ text: CLAIM, sources: [1] }],
     },
     { event: "final", status: "answered", tokens: 132, cost_usd: 0, ms: 900 },
   ];

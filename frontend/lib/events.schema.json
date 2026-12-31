@@ -32,6 +32,13 @@
           "title": "Citations",
           "type": "array"
         },
+        "claims": {
+          "items": {
+            "$ref": "#/$defs/EvidenceItem"
+          },
+          "title": "Claims",
+          "type": "array"
+        },
         "event": {
           "const": "citations",
           "default": "citations",
@@ -41,7 +48,8 @@
       },
       "required": [
         "event",
-        "citations"
+        "citations",
+        "claims"
       ],
       "title": "CitationsEvent",
       "type": "object"

@@ -19,7 +19,7 @@ from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel, StringConstraints
 
 from app.agents.jobmatch import JobMatch
-from app.agents.research import ABSTAIN_MESSAGE, Answer, TraceEvent
+from app.agents.research import ABSTAIN_MESSAGE, Answer, Claim, TraceEvent
 from app.api.events import (
     Citation,
     CitationsEvent,
@@ -145,6 +145,15 @@ def numbered_citations(answer: Answer | None, lookup: ChunkLookup) -> dict[str, 
     }
 
 
+def evidence_items(claims: list[Claim], citations: dict[str, Citation]) -> list[EvidenceItem]:
+    return [
+        EvidenceItem(
+            text=c.text, sources=sorted({citations[i].n for i in c.chunk_ids if i in citations})
+        )
+        for c in claims
+    ]
+
+
 def job_match_event(result: JobMatch, citations: dict[str, Citation]) -> JobMatchEvent:
     return JobMatchEvent(
         role_title=result.role_title,
@@ -153,13 +162,7 @@ def job_match_event(result: JobMatch, citations: dict[str, Citation]) -> JobMatc
             JobMatchRow(
                 requirement=m.requirement,
                 verdict=m.verdict,
-                evidence=[
-                    EvidenceItem(
-                        text=c.text,
-                        sources=sorted({citations[i].n for i in c.chunk_ids if i in citations}),
-                    )
-                    for c in m.evidence
-                ],
+                evidence=evidence_items(m.evidence, citations),
             )
             for m in result.matches
         ],
@@ -243,7 +246,10 @@ def run_chat(
         yield job_match_event(job_match, citations)
     for piece in token_pieces(text):
         yield TokenEvent(text=piece)
-    yield CitationsEvent(citations=list(citations.values()))
+    claims = answer.claims if answer is not None and message is None else []
+    yield CitationsEvent(
+        citations=list(citations.values()), claims=evidence_items(claims, citations)
+    )
     tokens = sum(
         int(e.data.get("tokens_in", 0)) + int(e.data.get("tokens_out", 0))
         for e in [*route_trace, *agent_trace]
@@ -272,7 +278,7 @@ def refusal_events(label: str) -> Iterator[BaseModel]:
     yield StepEvent(name="guard", status="done", ms=0, detail=f"off-limits: {label}")
     for piece in token_pieces(TOPIC_REFUSAL):
         yield TokenEvent(text=piece)
-    yield CitationsEvent(citations=[])
+    yield CitationsEvent(citations=[], claims=[])
     yield FinalEvent(status="refused", tokens=0, cost_usd=0.0, ms=0)
 
 

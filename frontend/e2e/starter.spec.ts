@@ -13,7 +13,9 @@ test("T8.7 a starter question streams an answer with clickable citations and a t
   await expect(answer).toContainText("At TELUS he built a call-routing assistant.");
   await expect(answer).toHaveAttribute("aria-busy", "false");
 
-  // the trace shows route, retrieve, model and check
+  // the trace is closed until someone wants it; it shows route, retrieve, model and check
+  await expect(page.getByTestId("step-route")).toBeHidden();
+  await page.getByText("How this was answered").click();
   for (const step of ["route", "retrieve", "model", "check"]) {
     await expect(page.getByTestId(`step-${step}`)).toBeVisible();
   }
@@ -22,7 +24,7 @@ test("T8.7 a starter question streams an answer with clickable citations and a t
   await expect(page.getByTestId("trace-totals")).toContainText("132 tokens");
 
   // the citation is a real, clickable link
-  const link = page.getByRole("link", { name: /Experience > TELUS/ });
+  const link = page.getByRole("list", { name: "Sources" }).getByRole("link", { name: /TELUS/ });
   await expect(link).toHaveAttribute("href", /\/source\/t-00$/);
   const [popup] = await Promise.all([context.waitForEvent("page"), link.click()]);
   await expect(popup).toHaveURL(/\/source\/t-00$/);

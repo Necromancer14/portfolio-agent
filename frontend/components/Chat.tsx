@@ -1,19 +1,25 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 
-import { applyEvent, newMessage, type Message } from "../lib/chat";
+import { applyEvent, hasContent, isJob, newMessage, type Message } from "../lib/chat";
+import { CONTACT_URL, SAMPLE_JOB } from "../lib/site";
 import { streamChat } from "../lib/sse";
 import { SESSION_ERROR_MESSAGE } from "../lib/types";
-import JobMatchTable from "./JobMatchTable";
+import Answer from "./Answer";
+import Header from "./Header";
+import Home from "./Home";
+import JobMatch from "./JobMatch";
+import Stations from "./Stations";
 import TracePanel from "./TracePanel";
-
-// One starter question per specialist that works. github, invoice and contact are still stubs in
-// backend/app/agents.yaml ("coming soon"): add their starter back when their module lands.
-export const STARTERS = [
-  "What did Maaz build at TELUS?",
-  "Does Maaz fit a role requiring Python, LangGraph and 3+ years?",
-];
 
 // MAX_JOBMATCH_CHARS in backend/app/guards/input.py
 export const MAX_INPUT_CHARS = 20_000;
@@ -23,18 +29,70 @@ export const GIVE_UP_AFTER_MS = 120_000; // without any event; the backend's own
 
 // A pasted job description is folded, so the result is not pushed off the screen.
 function Question({ text }: { text: string }) {
-  if (text.length <= FOLD_AFTER_CHARS) return <p className="question">{text}</p>;
+  if (text.length <= FOLD_AFTER_CHARS && text !== SAMPLE_JOB) {
+    return <p className="paper slip">{text}</p>;
+  }
   return (
-    <details className="question">
-      <summary>Pasted text, {text.split(/\s+/).length} words</summary>
+    <details className="paper slip">
+      <summary>
+        {text === SAMPLE_JOB ? "Sample job" : "Pasted text"}, {text.split(/\s+/).length} words
+      </summary>
       <div className="pasted">{text}</div>
     </details>
   );
 }
 
-type Props = { apiUrl?: string; fetchFn?: typeof fetch };
+function Waiting({ slow, job, onStop }: { slow: boolean; job: boolean; onStop: () => void }) {
+  const usual = job
+    ? "A long job description can take up to a minute."
+    : "Usually a few seconds. If the assistant was asleep, up to a minute.";
+  return (
+    <div className="waiting">
+      <p role="status">
+        {slow
+          ? "Still working. This one is taking longer than usual, and you don't need to do anything."
+          : usual}
+      </p>
+      <button type="button" className="link" onClick={onStop}>
+        Stop
+      </button>
+    </div>
+  );
+}
 
-export default function Chat({ apiUrl = process.env.NEXT_PUBLIC_API_URL, fetchFn }: Props) {
+type FailureProps = { message: Message; busy: boolean; onRetry: () => void };
+
+function Failure({ message, busy, onRetry }: FailureProps) {
+  return (
+    <div role="alert" className="failure">
+      <h2>{message.timedOut ? "No answer after two minutes" : "The answer didn't come through"}</h2>
+      <p>
+        {message.timedOut ? "Something is stuck on our side." : message.error} Your question is still
+        here, so you don&apos;t need to retype it.
+      </p>
+      <div className="actions">
+        <button type="button" className="btn go" disabled={busy} onClick={onRetry}>
+          Try again
+        </button>
+        <a className="btn" href={CONTACT_URL} target="_blank" rel="noreferrer">
+          Contact Maaz
+        </a>
+      </div>
+    </div>
+  );
+}
+
+type ComposerOptions = {
+  label: string;
+  go: string;
+  extra?: ReactNode;
+  isJob?: boolean;
+  docked?: boolean;
+};
+
+type Props = { apiUrl?: string; fetchFn?: typeof fetch; children?: ReactNode };
+
+export default function Chat({ apiUrl = process.env.NEXT_PUBLIC_API_URL, fetchFn, children }: Props) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [busy, setBusy] = useState(false);
   const [slow, setSlow] = useState(false);
@@ -49,12 +107,12 @@ export default function Chat({ apiUrl = process.env.NEXT_PUBLIC_API_URL, fetchFn
   // focus returns to the input when an answer (or an error) is complete
   const wasBusy = useRef(false);
   useEffect(() => {
-    if (wasBusy.current && !busy) input.current?.focus();
+    if (wasBusy.current && !busy) input.current?.focus({ preventScroll: true });
     wasBusy.current = busy;
   }, [busy]);
 
   const ask = useCallback(
-    async (question: string, replaceId?: number) => {
+    async (question: string, asJob = false, replaceId?: number) => {
       if (!apiUrl) return;
       sessionId.current ??= crypto.randomUUID();
       const controller = new AbortController();
@@ -64,7 +122,7 @@ export default function Chat({ apiUrl = process.env.NEXT_PUBLIC_API_URL, fetchFn
         if (controller.signal.aborted) return; // no state updates after unmount
         setMessages((all) => all.map((m) => (m.id === id ? change(m) : m)));
       };
-      const fresh = newMessage(id, question);
+      const fresh = newMessage(id, question, asJob);
       setMessages((all) =>
         replaceId === undefined ? [...all, fresh] : all.map((m) => (m.id === id ? fresh : m)),
       );
@@ -74,8 +132,13 @@ export default function Chat({ apiUrl = process.env.NEXT_PUBLIC_API_URL, fetchFn
       const slowTimer = setTimeout(() => setSlow(true), SLOW_AFTER_MS);
       const request = new AbortController(); // aborted by leaving the page or by a silent backend
       const leave = () => request.abort();
+      let timedOut = false;
+      const giveUp = () => {
+        timedOut = true;
+        leave();
+      };
       controller.signal.addEventListener("abort", leave);
-      let quietTimer = setTimeout(leave, GIVE_UP_AFTER_MS);
+      let quietTimer = setTimeout(giveUp, GIVE_UP_AFTER_MS);
       try {
         for await (const event of streamChat({
           apiUrl,
@@ -85,14 +148,14 @@ export default function Chat({ apiUrl = process.env.NEXT_PUBLIC_API_URL, fetchFn
           fetchFn,
         })) {
           clearTimeout(quietTimer);
-          quietTimer = setTimeout(leave, GIVE_UP_AFTER_MS);
+          quietTimer = setTimeout(giveUp, GIVE_UP_AFTER_MS);
           if (event.event === "final" || event.event === "error") finished = true;
           update((m) => applyEvent(m, event));
         }
         if (!finished) update((m) => ({ ...m, error: SESSION_ERROR_MESSAGE, done: true }));
       } catch {
         if (controller.signal.aborted) return;
-        update((m) => ({ ...m, error: SESSION_ERROR_MESSAGE, done: true }));
+        update((m) => ({ ...m, error: SESSION_ERROR_MESSAGE, timedOut, done: true }));
       } finally {
         clearTimeout(slowTimer);
         clearTimeout(quietTimer);
@@ -103,98 +166,140 @@ export default function Chat({ apiUrl = process.env.NEXT_PUBLIC_API_URL, fetchFn
     [apiUrl, fetchFn],
   );
 
+  // a new question starts at the top of the screen, under the header
+  const list = useRef<HTMLOListElement>(null);
+  const lastId = messages.at(-1)?.id;
+  useEffect(() => {
+    if (lastId !== undefined) list.current?.lastElementChild?.scrollIntoView?.({ block: "start" });
+  }, [lastId]);
+
+  function stop(message: Message) {
+    abort.current?.abort();
+    setBusy(false);
+    setMessages((all) => all.filter((m) => m.id !== message.id));
+    setDraft(message.question); // nothing to retype
+  }
+
+  function goHome() {
+    abort.current?.abort();
+    setBusy(false);
+    setMessages([]);
+    setDraft("");
+    window.scrollTo?.({ top: 0 });
+  }
+
   const question = draft.trim();
   const tooLong = question.length > MAX_INPUT_CHARS;
 
-  function send() {
-    if (!question || tooLong || busy) return;
-    setDraft("");
-    void ask(question);
-  }
-
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    send();
-  }
-
-  function onKeyDown(event: KeyboardEvent) {
-    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
-    event.preventDefault();
-    send();
-  }
-
-  return (
-    <section className="chat">
-      {messages.length === 0 && (
-        <div role="group" aria-label="Try asking" className="starters">
-          {STARTERS.map((q) => (
-            <button key={q} type="button" disabled={busy} onClick={() => void ask(q)}>
-              {q}
-            </button>
-          ))}
-        </div>
-      )}
-      <ol className="messages">
-        {messages.map((m, i) => (
-          <li key={m.id} className="message">
-            <Question text={m.question} />
-            <div className="answer" data-testid="answer" aria-live="polite" aria-busy={!m.done}>
-              {m.jobMatch ? m.jobMatch.summary : m.answer}
-            </div>
-            {slow && !m.done && (
-              <p role="status" className="slow">
-                Still working. This can take up to a minute.
-              </p>
-            )}
-            {m.jobMatch && <JobMatchTable match={m.jobMatch} citations={m.citations} />}
-            {m.error && (
-              <div role="alert" className="error">
-                <p>{m.error}</p>
-                <button type="button" disabled={busy} onClick={() => void ask(m.question, m.id)}>
-                  Retry
-                </button>
-              </div>
-            )}
-            {m.citations.length > 0 && (
-              <ol className="citations" aria-label="Sources">
-                {m.citations.map((c) => (
-                  <li key={c.n}>
-                    <a href={c.url} target="_blank" rel="noreferrer">
-                      [{c.n}] {c.title}
-                    </a>
-                  </li>
-                ))}
-              </ol>
-            )}
-            <TracePanel message={m} defaultOpen={i === 0} />
-          </li>
-        ))}
-      </ol>
+  function composer({ label, go, extra, isJob: asJob = false, docked = false }: ComposerOptions) {
+    function send() {
+      if (!question || tooLong || busy) return;
+      setDraft("");
+      void ask(question, asJob);
+    }
+    function submit(event: FormEvent) {
+      event.preventDefault();
+      send();
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+      event.preventDefault();
+      send();
+    }
+    return (
       <form onSubmit={submit} className="composer">
-        <label htmlFor="ask-input">Ask about Maaz&apos;s work, or paste a job description</label>
+        <label htmlFor="ask-input">{label}</label>
         <textarea
           id="ask-input"
           ref={input}
-          rows={2}
+          rows={docked ? 1 : 5}
           value={draft}
           disabled={busy}
           autoComplete="off"
           enterKeyHint="send"
+          placeholder={docked ? "Ask, or paste a job description" : undefined}
           aria-invalid={tooLong}
           aria-describedby={tooLong ? "ask-limit" : undefined}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={onKeyDown}
         />
-        <button type="submit" disabled={busy || question === "" || tooLong}>
-          Ask
-        </button>
         {tooLong && (
           <p id="ask-limit" role="status" className="limit">
             {question.length.toLocaleString("en-US")} of {MAX_INPUT_CHARS.toLocaleString("en-US")}{" "}
             characters. Please shorten it: the requirements and responsibilities are enough.
           </p>
         )}
+        <div className="composer-foot">
+          {extra}
+          <button type="submit" className="btn go" disabled={busy || question === "" || tooLong}>
+            {go}
+          </button>
+        </div>
       </form>
-    </section>
+    );
+  }
+
+  return (
+    <div className="shell">
+      <Header onHome={goHome} />
+      {children}
+      <main>
+        {messages.length === 0 ? (
+          <Home onAsk={(q, asJob) => void ask(q, asJob)} composer={composer} />
+        ) : (
+          <ol className="messages wrap" ref={list}>
+            {messages.map((m) => (
+              <li key={m.id} className="message">
+                <Question text={m.question} />
+                {/* always there, so a screen reader notices when it changes */}
+                <p role="status" className="sr-only">
+                  {m.done && !m.error && "The answer is ready."}
+                </p>
+                {!hasContent(m) && (!m.done || m.error) && (
+                  <Stations message={m} isJob={isJob(m)} />
+                )}
+                {!m.done && !hasContent(m) && (
+                  <Waiting slow={slow} job={isJob(m)} onStop={() => stop(m)} />
+                )}
+                {m.jobMatch ? (
+                  <JobMatch match={m.jobMatch} citations={m.citations} busy={!m.done} />
+                ) : (
+                  m.answer !== "" && <Answer message={m} />
+                )}
+                {m.error && (
+                  <Failure
+                    message={m}
+                    busy={busy}
+                    onRetry={() => void ask(m.question, m.asJob, m.id)}
+                  />
+                )}
+                {(m.done || hasContent(m)) && <TracePanel message={m} />}
+                {m.jobMatch && m.done && (
+                  <div className="actions">
+                    <a className="btn go" href={CONTACT_URL} target="_blank" rel="noreferrer">
+                      Contact Maaz
+                    </a>
+                    <button type="button" className="btn" onClick={goHome}>
+                      Check another job
+                    </button>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ol>
+        )}
+      </main>
+      {messages.length > 0 && (
+        <div className="dock">
+          <div className="wrap">
+            {composer({
+              label: "Ask another question, or paste a job description",
+              go: "Ask",
+              docked: true,
+            })}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

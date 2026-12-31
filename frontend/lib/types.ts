@@ -16,10 +16,11 @@ export type StepEvent = {
 export type TokenEvent = { event: "token"; text: string };
 
 export type Citation = { n: number; title: string; url: string };
-export type CitationsEvent = { event: "citations"; citations: Citation[] };
+export type EvidenceItem = { text: string; sources: number[] }; // sources: Citation.n
+// claims: the answer sentence by sentence, each with its sources
+export type CitationsEvent = { event: "citations"; citations: Citation[]; claims: EvidenceItem[] };
 
 export type Verdict = "strong" | "partial" | "gap";
-export type EvidenceItem = { text: string; sources: number[] }; // sources: Citation.n
 export type JobMatchRow = { requirement: string; verdict: Verdict; evidence: EvidenceItem[] };
 export type JobMatchEvent = {
   event: "job_match";
@@ -57,7 +58,7 @@ export const EVENT_FIELDS = {
   route: { event: true, route: true, by: true } satisfies Fields<RouteEvent>,
   step: { event: true, name: true, status: true, ms: true, detail: true } satisfies Fields<StepEvent>,
   token: { event: true, text: true } satisfies Fields<TokenEvent>,
-  citations: { event: true, citations: true } satisfies Fields<CitationsEvent>,
+  citations: { event: true, citations: true, claims: true } satisfies Fields<CitationsEvent>,
   job_match: {
     event: true,
     role_title: true,
