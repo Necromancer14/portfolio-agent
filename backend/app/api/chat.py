@@ -32,7 +32,7 @@ from app.api.events import (
     StepEvent,
     TokenEvent,
 )
-from app.graph.harness import BUDGET_MESSAGE, COMING_SOON_MESSAGE
+from app.graph.harness import BUDGET_MESSAGE, STUB_MESSAGE
 from app.graph.supervisor import answer_text, stream_turn
 from app.guards.input import MAX_JOBMATCH_CHARS, MAX_QUESTION_CHARS, InputGuard
 from app.guards.output import OutputGuard
@@ -119,7 +119,7 @@ Status = Literal["answered", "abstained", "refused", "unavailable"]
 def status_for(route: str, answer: Answer | None, message: str | None) -> Status:
     if route == "refuse":
         return "refused"
-    if message in (COMING_SOON_MESSAGE, BUDGET_MESSAGE):
+    if message in (STUB_MESSAGE, BUDGET_MESSAGE):
         return "unavailable"
     if message == ABSTAIN_MESSAGE or (answer is not None and answer.status == "abstained"):
         return "abstained"

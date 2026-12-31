@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import create_engine
 
 from app.budget import Budget, BudgetExceeded
-from app.graph.harness import BUDGET_MESSAGE, COMING_SOON_MESSAGE
+from app.graph.harness import BUDGET_MESSAGE, STUB_MESSAGES
 from app.graph.supervisor import run_turn
 from app.retrieval.chunk import Chunk
 from tests.fakes import FakeChatModel, FakeReply, FakeRetriever, make_graph
@@ -81,4 +81,4 @@ def test_rule_routes_to_a_stub_need_no_budget(tmp_path: Path) -> None:
     b = budget(tmp_path, 10)
     b.record(10, 0)
     out = run_turn(make_graph(FakeChatModel(script=[]), budget=b), "s1", "Can I book a call?")
-    assert out["message"] == COMING_SOON_MESSAGE
+    assert out["message"] == STUB_MESSAGES["contact"]

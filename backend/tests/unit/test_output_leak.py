@@ -5,7 +5,7 @@ in jobmatch answers (Maaz: protection must not depend only on what is indexed)."
 import pytest
 
 from app.agents.research import ABSTAIN_MESSAGE
-from app.graph.harness import BUDGET_MESSAGE, COMING_SOON_MESSAGE, load_agents
+from app.graph.harness import BUDGET_MESSAGE, STUB_MESSAGE, STUB_MESSAGES, load_agents
 from app.graph.supervisor import REFUSE_MESSAGE
 from app.guards.input import RATE_LIMIT_MESSAGE, TURN_LIMIT_MESSAGE
 from app.guards.output import OutputGuard, check_prompt_leak, load_prompt_texts
@@ -51,8 +51,8 @@ def test_normal_answer_passes(guard: OutputGuard) -> None:
 
 @pytest.mark.parametrize(
     "message",
-    [ABSTAIN_MESSAGE, REFUSE_MESSAGE, TOPIC_REFUSAL, COMING_SOON_MESSAGE, BUDGET_MESSAGE,
-     RATE_LIMIT_MESSAGE, TURN_LIMIT_MESSAGE],
+    [ABSTAIN_MESSAGE, REFUSE_MESSAGE, TOPIC_REFUSAL, STUB_MESSAGE, *STUB_MESSAGES.values(),
+     BUDGET_MESSAGE, RATE_LIMIT_MESSAGE, TURN_LIMIT_MESSAGE],
 )
 def test_fixed_messages_pass_the_guard(guard: OutputGuard, message: str) -> None:
     for route in ("research", "jobmatch", "refuse"):

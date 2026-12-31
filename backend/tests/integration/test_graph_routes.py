@@ -8,7 +8,7 @@ import pytest
 from langchain_core.callbacks import BaseCallbackHandler
 
 from app.agents.research import ABSTAIN_MESSAGE, CONTACT_URL
-from app.graph.harness import COMING_SOON_MESSAGE
+from app.graph.harness import STUB_MESSAGES
 from app.graph.supervisor import REFUSE_MESSAGE, ROOT_RUN_NAME, run_turn
 from app.retrieval.chunk import Chunk
 from tests.fakes import FakeChatModel, FakeReply, FakeRetriever, make_graph
@@ -55,8 +55,8 @@ def test_t3_8_rule_routes_reach_their_specialist(question: str, route: str) -> N
     out = run_turn(make_graph(model), "s1", question)
     assert out["route"] == route
     assert route_data(out) == {"route": route, "route_by": "rule"}
-    assert out["message"] == COMING_SOON_MESSAGE
-    assert out["history"][-1] == {"question": question, "answer": COMING_SOON_MESSAGE}
+    assert out["message"] == STUB_MESSAGES[route]
+    assert out["history"][-1] == {"question": question, "answer": STUB_MESSAGES[route]}
 
 
 def test_t3_8_jobmatch_route_reaches_its_specialist() -> None:
@@ -66,7 +66,7 @@ def test_t3_8_jobmatch_route_reaches_its_specialist() -> None:
     out = run_turn(make_graph(model), "s1", question)
     assert out["route"] == "jobmatch"
     assert route_data(out) == {"route": "jobmatch", "route_by": "rule"}
-    assert out["message"] != COMING_SOON_MESSAGE
+    assert out["message"] not in STUB_MESSAGES.values()
     assert out["history"][-1]["question"] == "[job description: role not stated, 5 words]"
 
 

@@ -7,7 +7,7 @@
 #   personal_check: true keeps the off-limits topics on for what the text asks about Maaz
 #   (app/guards/topics.py), for a jobmatch rule that a visitor's own question could also match.
 # agents.<name>:
-#   handler: research (Module 2 agent) | stub (fixed "coming soon" text, no model call) |
+#   handler: research (Module 2 agent) | stub (fixed text with a link, no model call) |
 #            tools (model + tool loop, capped in the graph)
 #   description: what the agent handles; shown to the model router
 #   model: primary (Gemini, with Groq behind it when GROQ_API_KEY and GROQ_MODEL are set)

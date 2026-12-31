@@ -17,7 +17,7 @@ Requirements:
 - Production voice agents`;
 
 // Only questions for the specialists that work. github, invoice and contact are still stubs in
-// backend/app/agents.yaml ("coming soon"): add a starter when their module lands.
+// backend/app/agents.yaml (a fixed reply with a link): add a starter when their module lands.
 export const STARTERS = [
   "What did Maaz build at TELUS?",
   "What has Maaz put into production on Azure?",

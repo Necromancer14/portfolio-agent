@@ -44,7 +44,7 @@ class RunState(TypedDict, total=False):
     tool_calls: int  # guard state: capped per agent and by MAX_TOOL_CALLS
     answer: Answer | None
     job_match: JobMatch | None  # the job match table; None on every other route
-    message: str | None  # fixed texts (abstain, limit, coming soon) or a tool agent's reply
+    message: str | None  # fixed texts (abstain, limit, stub) or a tool agent's reply
     trace: Annotated[list[TraceEvent], merge_trace]
 
 

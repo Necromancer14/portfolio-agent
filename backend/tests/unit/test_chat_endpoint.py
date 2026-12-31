@@ -11,7 +11,12 @@ from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.messages import BaseMessage
 from langchain_core.outputs import ChatResult
 
-from app.graph.harness import COMING_SOON_MESSAGE
+from app.graph.harness import (
+    DEFAULT_AGENTS_PATH,
+    STUB_MESSAGE,
+    STUB_MESSAGES,
+    load_agents,
+)
 from app.graph.supervisor import REFUSE_MESSAGE
 from app.retrieval.chunk import Chunk
 from tests.fakes import FakeChatModel, FakeReply, make_chat_app
@@ -151,8 +156,8 @@ def test_stub_route_streams_its_fixed_message() -> None:
     events = ask(make_client(FakeChatModel(script=[])), "Can I book a call?")
     assert events[0][1] == {"event": "route", "route": "contact", "by": "rule"}
     text = "".join(data["text"] for name, data in events if name == "token")
-    assert text == COMING_SOON_MESSAGE
-    assert events[-1][1]["status"] == "unavailable"
+    assert text == STUB_MESSAGES["contact"]
+    assert events[-1][1]["status"] == "answered"
     assert "citations" not in names(events) or [
         (d["citations"], d["claims"]) for n, d in events if n == "citations"
     ] == [([], [])]
@@ -207,3 +212,11 @@ def test_same_session_keeps_history_between_requests() -> None:
     ask(client, "What did he build at TELUS?", "same")
     ask(client, "And what else?", "same")
     assert "What did he build at TELUS?" in str(model.inputs[-1])
+
+
+def test_every_stub_says_where_to_go_and_promises_nothing() -> None:
+    """Recruiters saw "coming soon" for contact and GitHub questions."""
+    agents = load_agents(DEFAULT_AGENTS_PATH, 5).agents
+    assert {n for n, a in agents.items() if a.handler == "stub"} == set(STUB_MESSAGES)
+    for text in [STUB_MESSAGE, *STUB_MESSAGES.values()]:
+        assert "https://" in text and "soon" not in text

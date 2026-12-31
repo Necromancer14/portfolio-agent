@@ -5,7 +5,7 @@ import json
 
 from langchain_core.messages import BaseMessage, SystemMessage
 
-from app.graph.harness import COMING_SOON_MESSAGE
+from app.graph.harness import STUB_MESSAGES
 from app.graph.supervisor import ROUTER_PROMPT_MARK, run_turn
 from app.retrieval.chunk import Chunk
 from tests.fakes import FakeChatModel, FakeReply, FakeRetriever, make_graph
@@ -59,7 +59,7 @@ def test_t3_1_long_job_description_routes_to_jobmatch_by_rule_with_no_model_call
     assert (out["route"], out["route_by"]) == ("jobmatch", "rule")
     assert router_calls(model) == 0
     assert model.calls == 1
-    assert out["message"] != COMING_SOON_MESSAGE
+    assert out["message"] not in STUB_MESSAGES.values()
     assert route_event(out) == {"route": "jobmatch", "route_by": "rule"}
 
 

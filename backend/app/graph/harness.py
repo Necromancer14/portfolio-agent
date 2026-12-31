@@ -50,10 +50,25 @@ MAX_TOOLS_PER_AGENT = 4
 # Node names the supervisor graph uses itself; an agent cannot take them.
 RESERVED_NAMES: frozenset[str] = frozenset({"route", "refuse", "finish"})
 
-COMING_SOON_MESSAGE = (
-    "This part of the assistant is coming soon. For now you can ask about Maaz's work, "
-    f"projects and skills, or reach him directly: {CONTACT_URL}"
+# What a stub answers: where to go instead. No promise of a later feature.
+STUB_MESSAGE = (
+    "I can't help with that here. You can ask about Maaz's work, projects and skills, or reach "
+    f"him directly: {CONTACT_URL}"
 )
+STUB_MESSAGES = {
+    "contact": (
+        "I can't book meetings or pass on messages. You can reach Maaz through the contact "
+        f"section of his portfolio: {CONTACT_URL}"
+    ),
+    "github": (
+        "I can't browse GitHub from this chat, but I can answer questions about Maaz's projects. "
+        "His public repositories are on his GitHub profile: https://github.com/Necromancer14"
+    ),
+    "invoice": (
+        "I can't check invoices in this chat. You can try Maaz's Invoice Desk demo, which uses "
+        "made-up data and can take about a minute to wake up: https://invoice-desk-ct8w.onrender.com"
+    ),
+}
 BUDGET_MESSAGE = (
     "The assistant has reached its usage limit for today. Please try again tomorrow, or reach "
     f"Maaz directly: {CONTACT_URL}"
@@ -256,7 +271,7 @@ def build_agent(name: str, cfg: AgentConfig, deps: Deps) -> CompiledStateGraph[A
 
 def _stub_graph(name: str) -> CompiledStateGraph[Any, Any, Any, Any]:
     def respond(state: RunState) -> RunState:
-        return {"message": COMING_SOON_MESSAGE, "answer": None}
+        return {"message": STUB_MESSAGES.get(name, STUB_MESSAGE), "answer": None}
 
     builder = StateGraph(RunState)
     builder.add_node("respond", respond)
