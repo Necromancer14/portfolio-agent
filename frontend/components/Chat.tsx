@@ -18,6 +18,8 @@ export const STARTERS = [
 // MAX_JOBMATCH_CHARS in backend/app/guards/input.py
 export const MAX_INPUT_CHARS = 20_000;
 const FOLD_AFTER_CHARS = 400;
+export const SLOW_AFTER_MS = 8_000; // most answers take 2 to 5 s
+export const GIVE_UP_AFTER_MS = 120_000; // without any event; the backend's own limits are shorter
 
 // A pasted job description is folded, so the result is not pushed off the screen.
 function Question({ text }: { text: string }) {
@@ -35,6 +37,7 @@ type Props = { apiUrl?: string; fetchFn?: typeof fetch };
 export default function Chat({ apiUrl = process.env.NEXT_PUBLIC_API_URL, fetchFn }: Props) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [busy, setBusy] = useState(false);
+  const [slow, setSlow] = useState(false);
   const [draft, setDraft] = useState("");
   const sessionId = useRef<string | null>(null); // in memory only: a reload is a new session
   const nextId = useRef(1);
@@ -66,15 +69,23 @@ export default function Chat({ apiUrl = process.env.NEXT_PUBLIC_API_URL, fetchFn
         replaceId === undefined ? [...all, fresh] : all.map((m) => (m.id === id ? fresh : m)),
       );
       setBusy(true);
+      setSlow(false);
       let finished = false;
+      const slowTimer = setTimeout(() => setSlow(true), SLOW_AFTER_MS);
+      const request = new AbortController(); // aborted by leaving the page or by a silent backend
+      const leave = () => request.abort();
+      controller.signal.addEventListener("abort", leave);
+      let quietTimer = setTimeout(leave, GIVE_UP_AFTER_MS);
       try {
         for await (const event of streamChat({
           apiUrl,
           sessionId: sessionId.current,
           question,
-          signal: controller.signal,
+          signal: request.signal,
           fetchFn,
         })) {
+          clearTimeout(quietTimer);
+          quietTimer = setTimeout(leave, GIVE_UP_AFTER_MS);
           if (event.event === "final" || event.event === "error") finished = true;
           update((m) => applyEvent(m, event));
         }
@@ -83,6 +94,9 @@ export default function Chat({ apiUrl = process.env.NEXT_PUBLIC_API_URL, fetchFn
         if (controller.signal.aborted) return;
         update((m) => ({ ...m, error: SESSION_ERROR_MESSAGE, done: true }));
       } finally {
+        clearTimeout(slowTimer);
+        clearTimeout(quietTimer);
+        controller.signal.removeEventListener("abort", leave);
         if (!controller.signal.aborted) setBusy(false);
       }
     },
@@ -127,6 +141,11 @@ export default function Chat({ apiUrl = process.env.NEXT_PUBLIC_API_URL, fetchFn
             <div className="answer" data-testid="answer" aria-live="polite" aria-busy={!m.done}>
               {m.jobMatch ? m.jobMatch.summary : m.answer}
             </div>
+            {slow && !m.done && (
+              <p role="status" className="slow">
+                Still working. This can take up to a minute.
+              </p>
+            )}
             {m.jobMatch && <JobMatchTable match={m.jobMatch} citations={m.citations} />}
             {m.error && (
               <div role="alert" className="error">

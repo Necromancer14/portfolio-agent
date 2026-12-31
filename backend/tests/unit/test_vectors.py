@@ -2,11 +2,13 @@ import sqlite3
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 from google.genai import errors
 
 from app.retrieval.vectors import (
     EMBED_DIM,
+    EmbeddingUnavailable,
     GeminiEmbedder,
     VectorIndexMismatch,
     cosine,
@@ -147,3 +149,24 @@ def test_fake_embedder_relates_shared_words() -> None:
     b = e.embed_documents(["human review with langgraph interrupt", "pizza restaurant menu"])
     assert cosine(a, b[0]) > 0.5
     assert cosine(a, b[1]) < 0.1
+
+
+@pytest.mark.parametrize("exc", [
+    errors.ServerError(503, {"error": {}}), errors.ClientError(429, {"error": {}}),
+    httpx.ReadTimeout("slow"), httpx.ConnectError("down"),
+])
+def test_an_outage_during_a_query_is_named(exc: Exception) -> None:
+    models = FakeModels(EMBED_DIM, fail_first=[exc, exc])
+    with pytest.raises(EmbeddingUnavailable):
+        embedder(models, retry_delays=(1,)).embed_query("hello")
+
+
+def test_a_bad_key_is_not_an_outage() -> None:
+    models = FakeModels(EMBED_DIM, fail_first=[errors.ClientError(403, {"error": {}})])
+    with pytest.raises(errors.ClientError):
+        embedder(models).embed_query("hello")
+
+
+def test_the_timeout_reaches_the_client() -> None:
+    client = GeminiEmbedder(api_key="k", model="m", timeout_s=6)._client
+    assert client._api_client._http_options.timeout == 6000

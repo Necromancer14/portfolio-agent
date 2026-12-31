@@ -451,7 +451,8 @@ class ResearchAgent:
     def _answer(
         self, question: str, history: History, trace: list[TraceEvent]
     ) -> tuple[Answer, bool]:
-        """The checked answer, and whether it may be cached (not after a parse failure).
+        """The checked answer, and whether it may be cached (not after a parse failure or a
+        keyword-only search).
         Appends retrieve, model and check events to `trace`. Retrieve, model and check run as
         named runnables, so a LangSmith trace shows them as steps."""
         start = time.perf_counter()
@@ -470,7 +471,7 @@ class ResearchAgent:
             )
         )
         if not retrieval.chunks:
-            return ABSTAINED, True  # nothing relevant: no model call
+            return ABSTAINED, not retrieval.keyword_only  # nothing relevant: no model call
 
         # json_schema: Gemini's native structured output (response_json_schema); the fake
         # model ignores it. Checked in langchain-google-genai 4.5.4 chat_models.py.
@@ -510,7 +511,7 @@ class ResearchAgent:
         answer, event = checked
         check_ms = round((time.perf_counter() - check_start) * 1000)
         trace.append(TraceEvent(event.kind, {**event.data, "ms": check_ms}))
-        return answer, True
+        return answer, not retrieval.keyword_only
 
 
 def _check(args: tuple[Answer, list[Chunk]]) -> tuple[Answer, TraceEvent]:

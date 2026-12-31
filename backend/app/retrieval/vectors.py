@@ -27,6 +27,22 @@ class VectorIndexMismatch(RuntimeError):
     """The index was built with a different embedding model or dimension."""
 
 
+class EmbeddingUnavailable(RuntimeError):
+    """The embedding service is down, over quota or too slow: not a fault in our request."""
+
+
+def _is_outage(exc: Exception) -> bool:
+    """A 5xx, a 429, a timeout or a failed connection. google-genai uses httpx or its fork
+    httpx2, so those classes are matched by name."""
+    if isinstance(exc, errors.APIError):
+        return isinstance(exc, errors.ServerError) or exc.code == 429
+    return any(
+        c.__module__.split(".")[0] in ("httpx", "httpx2")
+        and c.__name__ in ("TimeoutException", "NetworkError")
+        for c in type(exc).__mro__
+    )
+
+
 class Embedder(Protocol):
     model_id: str
     dim: int
@@ -47,10 +63,16 @@ class GeminiEmbedder:
         batch_size: int = 50,
         retry_delays: tuple[float, ...] = (5, 15, 30, 60),
         sleep: Callable[[float], None] = time.sleep,
+        timeout_s: float | None = None,
     ) -> None:
+        """The defaults suit the indexer, which can wait. The app passes a short timeout_s and
+        retry_delays, because a visitor is waiting."""
         self.model_id = model
         self.dim = dim
-        self._client = client or genai.Client(api_key=api_key)
+        self._client = client or genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(timeout=round(timeout_s * 1000)) if timeout_s else None,
+        )
         self._batch_size = batch_size
         self._retry_delays = retry_delays
         self._sleep = sleep
@@ -83,7 +105,13 @@ class GeminiEmbedder:
         return out
 
     def embed_query(self, text: str) -> list[float]:
-        return self._embed([text], _QUERY_TASK)[0]
+        """Raises EmbeddingUnavailable when the service is the problem."""
+        try:
+            return self._embed([text], _QUERY_TASK)[0]
+        except Exception as exc:
+            if _is_outage(exc):
+                raise EmbeddingUnavailable(type(exc).__name__) from exc
+            raise
 
 
 def cosine(a: list[float], b: list[float]) -> float:

@@ -409,3 +409,7 @@ details.question::before {
     content: "…";
   }
 }
+
+.slow {
+  color: var(--muted);
+}

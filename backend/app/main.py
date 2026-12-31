@@ -97,6 +97,11 @@ def check_tracing_switches() -> None:
         )
 
 
+# A query embedding normally takes well under 1 s. The SDK also sends this to the server as its
+# deadline, and the Gemini API refuses deadlines under 10 s, so do not go lower.
+EMBED_TIMEOUT_S = 10
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = load_settings()  # refuses to start if a required key is missing
@@ -121,11 +126,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     engine = create_engine(settings.database_url)
     try:
         embedder = GeminiEmbedder(
-            settings.gemini_api_key.get_secret_value(), settings.gemini_embed_model
+            settings.gemini_api_key.get_secret_value(), settings.gemini_embed_model,
+            retry_delays=(1,), timeout_s=EMBED_TIMEOUT_S,
         )
         # Loads every vector once; raises VectorIndexMismatch if GEMINI_EMBED_MODEL differs
         # from the model the index was built with.
-        retriever = Retriever(con, embedder, max_chunks=settings.max_chunks)
+        retriever = Retriever(
+            con, embedder, max_chunks=settings.max_chunks, keyword_fallback=True
+        )
         app.state.index_version = index_version(con)
         deps = Deps(
             model_for=lambda limits: chat_model(

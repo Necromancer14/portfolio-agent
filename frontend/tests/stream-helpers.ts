@@ -15,6 +15,7 @@ export function controlledResponse() {
     response: new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } }),
     send: (events: ChatEvent[]) => controller.enqueue(encoder.encode(serialize(events))),
     close: () => controller.close(),
+    fail: () => controller.error(new DOMException("Aborted", "AbortError")),
   };
 }
 

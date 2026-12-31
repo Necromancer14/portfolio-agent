@@ -1,12 +1,18 @@
 """Hybrid retrieval: keyword (BM25) and vector (cosine) rankings merged by reciprocal rank
 fusion, then a relevance gate on the best result's cosine similarity."""
 
+import logging
+import re
 import sqlite3
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from app.retrieval import bm25, vectors
 from app.retrieval.bm25 import Hit
 from app.retrieval.chunk import Chunk
+
+logger = logging.getLogger(__name__)
 
 RRF_K = 60
 POOL = 10  # top vector results taken before fusing
@@ -17,6 +23,15 @@ BM25_DEPTH = 5
 # highest out-of-scope question (0.5623, "Write me a poem about the sea."); the lowest in-scope
 # question is 0.5711 (measured 31 December 2026 on the 42-chunk index).
 RELEVANCE_THRESHOLD = 0.565
+# After a failed query embedding, search by keyword only for this long before trying again, so a
+# job description with 12 requirements does not wait for 12 timeouts.
+EMBED_PAUSE_S = 60.0
+# Left out of a keyword-only search, which has no relevance gate.
+_COMMON_WORDS = frozenset(
+    "a about an and are at by can did do does for from has have he her him his how i in is it "
+    "maaz me my of on or tell that the their they this to was what when where which who why "
+    "will with would you your".split()
+)
 
 
 def rrf(rankings: list[list[str]], k: int = RRF_K) -> list[tuple[str, float]]:
@@ -56,6 +71,7 @@ class Retrieval:
     chunks: list[Chunk]  # best first; empty means abstain
     best_cosine: float  # cosine similarity of the best fused chunk (0.0 if none)
     scores: list[ChunkScore] = field(default_factory=list)  # one per chunk, same order
+    keyword_only: bool = False  # the embedding service was down: no relevance gate was applied
 
 
 class Retriever:
@@ -68,7 +84,14 @@ class Retriever:
         max_chunks: int = 4,
         threshold: float = RELEVANCE_THRESHOLD,
         bm25_depth: int = BM25_DEPTH,
+        keyword_fallback: bool = False,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
+        """keyword_fallback: answer from keywords alone while the embedding service is down
+        (the app). Off by default, so an eval fails loudly instead of measuring that."""
+        self._keyword_fallback = keyword_fallback
+        self._clock = clock
+        self._paused_until = 0.0
         self._con = con
         self._bm25_depth = bm25_depth
         self._embedder = embedder
@@ -88,11 +111,27 @@ class Retriever:
             chunks.append(Chunk(*row))
         return chunks
 
+    def _by_keyword(self, question: str) -> Retrieval:
+        words = [w for w in re.findall(r"\w+", question) if w.lower() not in _COMMON_WORDS]
+        hits = bm25.search(self._con, " ".join(words), self._max_chunks)
+        scores = [ChunkScore(cid, score, 0.0) for cid, score in rrf([[h.id for h in hits]])]
+        return Retrieval(self._load([s.chunk_id for s in scores]), 0.0, scores, keyword_only=True)
+
     def retrieve(self, question: str) -> Retrieval:
         if not question.strip():
             return Retrieval([], 0.0)
+        if self._keyword_fallback and self._clock() < self._paused_until:
+            return self._by_keyword(question)
+        try:
+            query = self._embedder.embed_query(question)
+        except vectors.EmbeddingUnavailable as exc:
+            if not self._keyword_fallback:
+                raise
+            self._paused_until = self._clock() + EMBED_PAUSE_S
+            logger.warning("query embedding failed (%s): keyword search only for %.0f s",
+                           exc, EMBED_PAUSE_S)
+            return self._by_keyword(question)
         keyword = bm25.search(self._con, question, self._bm25_depth)
-        query = self._embedder.embed_query(question)
         semantic = vectors.rank_by_cosine(query, self._vectors, POOL)
         fused = fuse(keyword, semantic, POOL, self._max_chunks, self._bm25_depth)
         if not fused:

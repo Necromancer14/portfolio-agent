@@ -6,7 +6,14 @@ import pytest
 from app.retrieval import bm25, vectors
 from app.retrieval.bm25 import Hit
 from app.retrieval.chunk import Chunk
-from app.retrieval.fuse import BM25_DEPTH, RELEVANCE_THRESHOLD, Retriever, fuse, rrf
+from app.retrieval.fuse import (
+    BM25_DEPTH,
+    EMBED_PAUSE_S,
+    RELEVANCE_THRESHOLD,
+    Retriever,
+    fuse,
+    rrf,
+)
 from tests.fakes import FakeEmbedder
 
 
@@ -204,3 +211,37 @@ def test_chunks_carry_citation_metadata() -> None:
     emb = FakeEmbedder()
     c: Any = Retriever(make_con(emb), emb).retrieve("LangGraph review interrupt").chunks[0]
     assert c.url == "https://x/invoice-desk-00" and c.section_path and c.commit
+
+
+class DownEmbedder(FakeEmbedder):
+    """Fails every query embedding while `down`."""
+
+    down = True
+
+    def embed_query(self, text: str) -> list[float]:
+        vector = super().embed_query(text)
+        if self.down:
+            raise vectors.EmbeddingUnavailable("ServerError")
+        return vector
+
+
+def test_keyword_search_answers_while_embeddings_are_down() -> None:
+    """Live finding: a stuck embedding call left the visitor with no answer and no error."""
+    emb, now = DownEmbedder(), [100.0]
+    retriever = Retriever(make_con(emb), emb, keyword_fallback=True, clock=lambda: now[0])
+    result = retriever.retrieve("What about the LangGraph review interrupt?")
+    assert result.chunks[0].id == "invoice-desk-00"
+    assert result.keyword_only and [s.cosine for s in result.scores] == [0.0] * len(result.chunks)
+    assert retriever.retrieve("What is it about him?").chunks == []  # common words only
+
+    retriever.retrieve("LangGraph")
+    assert len(emb.query_calls) == 1  # paused: no new timeout for each requirement
+    emb.down = False
+    now[0] += EMBED_PAUSE_S
+    assert not retriever.retrieve("LangGraph review interrupt").keyword_only
+
+
+def test_without_the_fallback_an_embedding_outage_is_raised() -> None:
+    emb = DownEmbedder()
+    with pytest.raises(vectors.EmbeddingUnavailable):
+        Retriever(make_con(emb), emb).retrieve("LangGraph")

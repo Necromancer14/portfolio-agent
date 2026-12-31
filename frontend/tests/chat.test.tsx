@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import Chat from "../components/Chat";
+import Chat, { GIVE_UP_AFTER_MS, SLOW_AFTER_MS } from "../components/Chat";
 import { FINAL, ROUTE, controlledResponse } from "./stream-helpers";
 
 beforeEach(() => {
@@ -210,4 +210,28 @@ test("starter questions: only the specialists that work, clicking one asks it", 
     stream.send([ROUTE, FINAL]);
     stream.close();
   });
+});
+
+// Live finding: a stuck backend call left the page on "running" with no message.
+test("a slow answer says so, and a silent backend ends in an error with Retry", async () => {
+  vi.useFakeTimers();
+  try {
+    const fetchFn = vi.fn().mockImplementation(async (_url: string, init: RequestInit) => {
+      const stream = controlledResponse();
+      stream.send([ROUTE]);
+      init.signal?.addEventListener("abort", () => stream.fail());
+      return stream.response;
+    });
+    render(<Chat apiUrl="http://api.test" fetchFn={fetchFn} />);
+    await ask("What did he build at TELUS?");
+    expect(screen.queryByText(/still working/i)).toBeNull();
+    await act(async () => vi.advanceTimersByTimeAsync(SLOW_AFTER_MS));
+    expect(screen.getByText(/still working/i)).toBeTruthy();
+    await act(async () => vi.advanceTimersByTimeAsync(GIVE_UP_AFTER_MS));
+    expect(screen.getByRole("alert").textContent).toMatch(/try again/i);
+    expect(screen.queryByText(/still working/i)).toBeNull();
+    expect(screen.getByRole("button", { name: /retry/i })).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
 });
