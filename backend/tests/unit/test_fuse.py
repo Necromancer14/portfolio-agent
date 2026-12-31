@@ -9,6 +9,7 @@ from app.retrieval.chunk import Chunk
 from app.retrieval.fuse import (
     BM25_DEPTH,
     EMBED_PAUSE_S,
+    KEYWORD_ONLY_CHUNKS,
     RELEVANCE_THRESHOLD,
     Retriever,
     fuse,
@@ -239,6 +240,20 @@ def test_keyword_search_answers_while_embeddings_are_down() -> None:
     emb.down = False
     now[0] += EMBED_PAUSE_S
     assert not retriever.retrieve("LangGraph review interrupt").keyword_only
+
+
+def test_a_keyword_only_search_returns_more_chunks() -> None:
+    """Its ranking is weaker: on the live site the Azure answer missed the main project."""
+    emb = DownEmbedder()
+    con = make_con(emb)
+    bm25.insert_chunks(con, [
+        Chunk(f"extra-{i}", "s", "p", "Extra", "u", "c", "t", f"Zebra number {i}")
+        for i in range(12)
+    ])
+    vectors.insert_vectors(con, emb.model_id, emb.dim,
+                           {f"extra-{i}": [1.0] * emb.dim for i in range(12)})
+    result = Retriever(con, emb, keyword_fallback=True).retrieve("zebra")
+    assert len(result.chunks) == KEYWORD_ONLY_CHUNKS
 
 
 def test_without_the_fallback_an_embedding_outage_is_raised() -> None:

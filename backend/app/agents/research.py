@@ -4,6 +4,7 @@ abstains when retrieval finds nothing relevant."""
 import hashlib
 import json
 import logging
+import re
 import sqlite3
 import time
 import unicodedata
@@ -90,6 +91,27 @@ def history_messages(history: History) -> list[BaseMessage]:
     for turn in history:
         messages += [HumanMessage(str(turn["question"])), AIMessage(str(turn["answer"]))]
     return messages
+
+
+_REFERS_BACK = frozenset(
+    "it its that this those these they them their there then both one ones same other another "
+    "more else also instead former latter first second".split()
+)
+_CONTINUES = re.compile(r"\s*(?:and|but|so|or|what about|how about)\b", re.IGNORECASE)
+_HIS_NAMES = frozenset({"Maaz", "Mahmood", "Fazal", "I"})
+
+
+def stands_alone(question: str) -> bool:
+    """True when the question needs no earlier turn: it names something (a capitalised word that
+    is not the first word or his own name) and does not refer back. Live finding: "What did Maaz
+    build at TELUS?" was answered on its own, but the model abstained every time it came after a
+    question about Azure. When unsure this is False, and the history is sent."""
+    words = re.findall(r"\w+", question)
+    if len(words) < 4 or _CONTINUES.match(question):
+        return False
+    if any(w.lower() in _REFERS_BACK for w in words):
+        return False
+    return any(w not in _HIS_NAMES and w != w.lower() for w in words[1:])
 
 
 def build_messages(
@@ -434,9 +456,11 @@ class ResearchAgent:
         self._system = system
 
     def ask(self, question: str, history: History = ()) -> ResearchReply:
-        """Answer `question`. With earlier turns, the model sees them and the answer cache is
-        skipped (its key is the question alone). Raises BudgetExceeded, before any model call,
-        when today's budget is used up."""
+        """Answer `question`. A question that stands alone is answered without the earlier turns.
+        Any other sees them, and skips the answer cache (its key is the question alone).
+        Raises BudgetExceeded, before any model call, when today's budget is used up."""
+        if stands_alone(question):
+            history = ()
         cache = self._cache if not history else None
         if cache is not None:
             hit = cache.get(question, self._index_version)

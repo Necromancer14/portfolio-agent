@@ -4,11 +4,12 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from sqlalchemy import create_engine
 
-from app.agents.research import AnswerCache, ResearchAgent
+from app.agents.research import AnswerCache, ResearchAgent, stands_alone
 from app.graph.harness import DEFAULT_AGENTS_PATH
 from app.graph.supervisor import run_turn
 from app.retrieval.chunk import Chunk
@@ -143,3 +144,35 @@ def test_research_skips_the_cache_when_history_is_present() -> None:
     agent.ask("What did he build?")  # no history: answered and cached
     assert agent.ask("What did he build?").cached is True
     assert model.calls == 3
+
+
+@pytest.mark.parametrize(("question", "alone"), [
+    ("What did Maaz build at TELUS?", True),
+    ("What has Maaz put into production on Azure?", True),
+    ("What problem does Invoice Desk solve?", True),
+    ("What were the results?", False),
+    ("What did he build?", False),
+    ("Did he build it with LangGraph?", False),
+    ("Which other projects use UiPath?", False),
+    ("And what about at TELUS?", False),
+    ("What about the Azure project?", False),
+    ("Why Azure?", False),
+    ("Where does Maaz live?", False),  # only his own name
+])
+def test_which_questions_stand_alone(question: str, alone: bool) -> None:
+    assert stands_alone(question) is alone
+
+
+def test_a_question_that_stands_alone_is_asked_without_the_earlier_turns() -> None:
+    """Live finding: TELUS was "not covered" when it came after a question about Azure."""
+    model = FakeChatModel(script=[FakeReply(text=json.dumps(ANSWER)) for _ in range(2)])
+    agent = ResearchAgent(
+        FakeRetriever([chunk()]), model, cache=AnswerCache(create_engine("sqlite://")),
+        index_version="v1",
+    )
+    history = [{"question": "What runs on Azure?", "answer": "IT support agents."}]
+    agent.ask("What did Maaz build at TELUS?", history)
+    assert len(questions_in(model.inputs[0])) == 1
+    assert agent.ask("What did Maaz build at TELUS?", history).cached is True
+    agent.ask("What were the results?", history)
+    assert len(questions_in(model.inputs[1])) == 2

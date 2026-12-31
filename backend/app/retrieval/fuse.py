@@ -26,12 +26,15 @@ RELEVANCE_THRESHOLD = 0.565
 # After a failed query embedding, search by keyword only for this long before trying again, so a
 # job description with 12 requirements does not wait for 12 timeouts.
 EMBED_PAUSE_S = 60.0
+# Chunks returned by a keyword-only search. More than the usual 4, because its ranking is weaker:
+# on the 50 labelled questions it finds a right chunk in the top 4 for 42 and in the top 8 for 47.
+KEYWORD_ONLY_CHUNKS = 8
 # Left out of a keyword-only search, which has no relevance gate. "problem" and "solve" are in
 # every case study, so they would outrank the project the question names.
 _COMMON_WORDS = frozenset(
-    "a about an and are at by can did do does for from has have he her him his how i in is it "
-    "maaz me my of on or problem solve solves tell that the their they this to was what when "
-    "where which who why will with would you your".split()
+    "a about an and are at by can did do does for from has have he her him his how i in into "
+    "is it maaz me my of on or problem put solve solves tell that the their they this to was what "
+    "when where which who why will with would you your".split()
 )
 
 
@@ -114,7 +117,8 @@ class Retriever:
 
     def _by_keyword(self, question: str) -> Retrieval:
         words = [w for w in re.findall(r"\w+", question) if w.lower() not in _COMMON_WORDS]
-        hits = bm25.search(self._con, " ".join(words), self._max_chunks)
+        limit = max(self._max_chunks, KEYWORD_ONLY_CHUNKS)
+        hits = bm25.search(self._con, " ".join(words), limit)
         scores = [ChunkScore(cid, score, 0.0) for cid, score in rrf([[h.id for h in hits]])]
         return Retrieval(self._load([s.chunk_id for s in scores]), 0.0, scores, keyword_only=True)
 
