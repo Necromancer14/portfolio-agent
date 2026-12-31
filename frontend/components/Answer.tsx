@@ -1,5 +1,7 @@
+import { Fragment } from "react";
+
 import { sourceName, type Message } from "../lib/chat";
-import { CONTACT_URL } from "../lib/site";
+import { ANSWER_LINKS } from "../lib/site";
 import type { Citation } from "../lib/types";
 import Board, { type Wire } from "./Board";
 import Words, { turn } from "./Words";
@@ -28,23 +30,36 @@ export function Cites({ sources, citations }: { sources: number[]; citations: Ci
 // for the next full stop.
 const FIRST_SENTENCE = /^[\s\S]{40,}?[.!?]\s/;
 
+/** Text with the listed addresses as links. Any other address stays plain text, also one that only
+ * starts with a listed one: the text can come from the model. */
+function Linked({ text }: { text: string }) {
+  return text.split(/(https?:\/\/\S+)/).map((part, i) => {
+    const url = part.replace(/[.,;:!?)]+$/, "");
+    const name = ANSWER_LINKS.get(url);
+    if (name === undefined) return part;
+    return (
+      <Fragment key={i}>
+        <a href={url} target="_blank" rel="noreferrer">
+          {name}
+        </a>
+        {part.slice(url.length)}
+      </Fragment>
+    );
+  });
+}
+
 /** Text that has no claims (yet): while it streams, a fixed message, or an older backend. */
 function PlainText({ text }: { text: string }) {
   const lead = FIRST_SENTENCE.exec(text)?.[0] ?? text;
   const rest = text.slice(lead.length);
-  const [before, after] = rest.split(CONTACT_URL);
   return (
     <>
-      <p className="lead">{lead}</p>
+      <p className="lead">
+        <Linked text={lead} />
+      </p>
       {rest && (
         <p className="rest">
-          {before}
-          {after !== undefined && (
-            <a href={CONTACT_URL} target="_blank" rel="noreferrer">
-              contact Maaz
-            </a>
-          )}
-          {after}
+          <Linked text={rest} />
         </p>
       )}
     </>

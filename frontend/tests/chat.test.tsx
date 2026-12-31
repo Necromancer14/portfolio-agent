@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import Chat, { GIVE_UP_AFTER_MS, SLOW_AFTER_MS } from "../components/Chat";
-import { CONTACT_URL, THEME_KEY } from "../lib/site";
+import { CONTACT_URL, GITHUB_URL, INVOICE_DESK_URL, THEME_KEY } from "../lib/site";
 import type { ChatEvent } from "../lib/types";
 import { FINAL, ROUTE, controlledResponse } from "./stream-helpers";
 
@@ -369,4 +369,62 @@ test("the visitor's choice of light or dark is kept", () => {
   fireEvent.click(screen.getByRole("button", { name: /dark and light/i }));
   expect(document.documentElement.dataset.theme).toBe("light");
   expect(localStorage.getItem(THEME_KEY)).toBe("light");
+});
+
+async function showReply(text: string) {
+  const stream = controlledResponse();
+  render(<Chat apiUrl="http://api.test" fetchFn={vi.fn().mockResolvedValue(stream.response)} />);
+  await ask("A question");
+  await act(async () => {
+    stream.send([ROUTE, { event: "token", text }, FINAL]);
+    stream.close();
+  });
+  await waitFor(() => expect(screen.getByTestId("answer").getAttribute("aria-busy")).toBe("false"));
+  return screen.getByTestId("answer");
+}
+
+// The fixed replies of STUB_MESSAGES in backend/app/graph/harness.py.
+test.each([
+  [
+    `I can't book meetings or pass on messages. You can reach Maaz through the contact section of his portfolio: ${CONTACT_URL}`,
+    "contact Maaz",
+    "https://necromancer14.github.io/maazmahmoodfazal-portfolio/#contact",
+  ],
+  [
+    `I can't browse GitHub from this chat, but I can answer questions about Maaz's projects. His public repositories are on his GitHub profile: ${GITHUB_URL}`,
+    "GitHub profile",
+    "https://github.com/Necromancer14",
+  ],
+  [
+    `I can't check invoices in this chat. You can try Maaz's Invoice Desk demo, which uses made-up data and can take about a minute to wake up: ${INVOICE_DESK_URL}`,
+    "Invoice Desk demo",
+    "https://invoice-desk-ct8w.onrender.com",
+  ],
+])("a fixed reply links its address: %s", async (text, name, href) => {
+  const answer = await showReply(text);
+  const links = within(answer).getAllByRole("link");
+  expect(links.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([[name, href]]);
+  expect(links[0].getAttribute("target")).toBe("_blank");
+  expect(links[0].getAttribute("rel")).toBe("noreferrer");
+});
+
+test("a listed address keeps the full stop after it", async () => {
+  const answer = await showReply(`See ${GITHUB_URL}.`);
+  expect(answer.textContent).toBe("See GitHub profile.");
+  expect(within(answer).getAllByRole("link")).toHaveLength(1);
+});
+
+// Answers contain model output, so only the listed addresses may become links.
+test.each([
+  "https://example.test/page",
+  `${GITHUB_URL}x`,
+  `${GITHUB_URL}/some-repo`,
+  `${GITHUB_URL}?tab=repositories`,
+  `http://example.test/?to=${GITHUB_URL}`,
+  "https://invoice-desk-ct8w.onrender.com.example.test",
+])("any other address stays plain text: %s", async (url) => {
+  const text = `This is a first sentence that is long enough to lead. See ${url} for more.`;
+  const answer = await showReply(text);
+  expect(within(answer).queryAllByRole("link")).toHaveLength(0);
+  expect(answer.textContent).toBe(text);
 });
