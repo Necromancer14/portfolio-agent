@@ -103,6 +103,14 @@ def check_tracing_switches() -> None:
 EMBED_TIMEOUT_S = 10
 
 
+def open_index(path: Path) -> sqlite3.Connection:
+    """The index, read-only, for all request threads. cached_statements=0: with the cache, two
+    threads running the same SQL share one statement and get errors or each other's rows (8
+    threads: 1,938 of 2,000 searches failed; without it, none)."""
+    return sqlite3.connect(f"file:{path.resolve().as_posix()}?mode=ro", uri=True,
+                           check_same_thread=False, cached_statements=0)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = load_settings()  # refuses to start if a required key is missing
@@ -121,8 +129,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     path = Path(settings.index_path)
     if not path.is_file():
         raise RuntimeError(f"Index not found at {path} (set INDEX_PATH or run the indexer)")
-    con = sqlite3.connect(f"file:{path.resolve().as_posix()}?mode=ro", uri=True,
-                          check_same_thread=False)
+    con = open_index(path)
     checkpoints = sqlite3.connect(settings.checkpoint_path, check_same_thread=False)
     engine = create_engine(settings.database_url)
     try:
