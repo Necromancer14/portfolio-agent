@@ -125,6 +125,12 @@ def fetch_source(client: httpx.Client, source: Source, now: datetime | None = No
     return docs
 
 
+# The page a visitor opens from a citation of extra.md: the file in the public repo.
+EXTRA_VIEW_URL = (
+    "https://github.com/Necromancer14/portfolio-agent/blob/main/backend/content/extra.md"
+)
+
+
 def fetch_extra(path: Path, now: datetime | None = None) -> RawDoc:
     """Read the local extra.md; its sha256 stands in for a commit."""
     raw = path.read_bytes().replace(b"\r\n", b"\n")  # same hash on Windows and Linux
@@ -135,7 +141,7 @@ def fetch_extra(path: Path, now: datetime | None = None) -> RawDoc:
         commit="sha256:" + hashlib.sha256(raw).hexdigest(),
         fetched_at=(now or datetime.now(UTC)).isoformat(),
         text=raw.decode("utf-8"),
-        view_url="content/extra.md",
+        view_url=EXTRA_VIEW_URL,
     )
 
 

@@ -99,3 +99,10 @@ def test_committed_index_matches_its_sources(con: sqlite3.Connection) -> None:
 def test_index_records_its_embedding_model_and_dimension(con: sqlite3.Connection) -> None:
     assert get_meta(con, "embed_model")
     assert (get_meta(con, "embed_dim") or "").isdigit()
+
+
+def test_every_citation_link_is_a_web_address() -> None:
+    con = sqlite3.connect(INDEX)
+    rows = con.execute("select id, url from chunks").fetchall()
+    con.close()
+    assert [cid for cid, url in rows if not url.startswith("https://")] == []

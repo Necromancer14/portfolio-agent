@@ -13,6 +13,7 @@ from app.agents.jobmatch import (
     HISTORY_QUERY,
     MAX_JD_WORDS,
     MAX_REQUIREMENTS,
+    UNCHECKED_TEXT,
     Extraction,
     JobMatchAgent,
     cut_words,
@@ -356,3 +357,77 @@ def test_no_plan_from_the_committed_index_reaches_the_judge() -> None:
     for cid, text in rows:
         kept = without_plans(chunk(cid, text)).text
         assert "I would add" not in kept, cid
+
+
+@pytest.mark.parametrize(
+    "claim, shown",
+    [
+        ("Maaz lists UiPath among his tools, but the 4+ years are not stated.",
+         "Maaz lists UiPath among his tools."),
+        ("Used UiPath from 2020 to 2026, which is over 5 years.", "Used UiPath from 2020 to 2026."),
+        ("Has 4+ years of UiPath.", "The cited source mentions UiPath."),
+        ("While Maaz worked with UiPath, 4 years are not stated.",
+         "The cited source mentions UiPath."),
+    ],
+)
+def test_an_unsupported_number_never_turns_shown_skill_into_a_gap(claim: str, shown: str) -> None:
+    """Live finding: the number check dropped all UiPath evidence and the row became a gap."""
+    req = "4+ years of UiPath"
+    tools = chunk("c-t", "UiPath, REFramework. RPA Developer, 2020 to 2026.")
+    model = FakeChatModel(script=[extraction([req]),
+                                  judged([match(req, "strong", (claim, ["c-t"]))])])
+    reply = JobMatchAgent(MapRetriever({req: [tools]}), model).run("jd")
+    (row,) = reply.result.matches
+    assert (row.verdict, [c.text for c in row.evidence]) == ("partial", [shown])
+    assert reply.trace[-1].data["dropped"][0]["text"] == claim
+
+
+def test_a_claim_is_never_cut_inside_a_number() -> None:
+    """"More than 1,000 files" must not become "more than 1"."""
+    req = "Document automation"
+    model = FakeChatModel(script=[extraction([req]), judged([
+        match(req, "strong", ("Maaz processed more than 1,000 files.", ["c-t"]))])])
+    retriever = MapRetriever({req: [chunk("c-t", "Processed 1 file type.")]})
+    (row,) = JobMatchAgent(retriever, model).run("jd").result.matches
+    assert (row.verdict, row.evidence) == ("gap", [])
+
+
+def test_dates_from_a_chunk_that_never_names_the_skill_are_not_evidence() -> None:
+    """Live finding: "UiPath from 2020 to 2026" cited a job history that never says UiPath."""
+    req = "4+ years of UiPath"
+    tools, roles = chunk("c-t", "Tools: UiPath."), chunk("c-r", "RPA Developer, 2020 to 2026.")
+    retriever = MapRetriever({req: [tools], HISTORY_QUERY: [roles]})
+    bad, good = "Used UiPath from 2020 to 2026.", "RPA Developer from 2020 to 2026."
+
+    def texts(*claims: tuple[str, list[str]]) -> list[str]:
+        model = FakeChatModel(script=[extraction([req]), judged([match(req, "partial", *claims)])])
+        (row,) = JobMatchAgent(retriever, model).run("jd").result.matches
+        assert row.verdict == "partial"
+        return [c.text for c in row.evidence]
+
+    assert texts((bad, ["c-r"]), (good, ["c-r"])) == [good]
+    assert texts((bad, ["c-r", "c-t"])) == [bad]
+    assert texts((bad, ["c-r"])) == ["The cited source mentions UiPath."]
+
+
+def test_years_without_a_named_skill_keep_a_neutral_claim() -> None:
+    req = "4+ years in automation"
+    model = FakeChatModel(script=[
+        extraction([req]), judged([match(req, "strong", ("Has 4 years.", ["c-py"]))])])
+    (row,) = JobMatchAgent(MapRetriever({req: [PY]}), model).run("jd").result.matches
+    assert (row.verdict, row.evidence[0].text) == ("partial", UNCHECKED_TEXT)
+
+
+def test_the_judge_is_told_how_many_matches_to_return() -> None:
+    model = FakeChatModel(script=[extraction(["Python", "RAG"]), judged([])])
+    JobMatchAgent(MapRetriever({"Python": [PY], "RAG": [PY]}), model).run("jd")
+    assert "Requirements (2, so return 2 matches):" in human_text(model.inputs[1])
+
+
+def test_a_known_gap_is_never_turned_into_a_neutral_claim() -> None:
+    req = "PII masking"
+    gaps = chunk("c-g", "- Maaz has not yet shipped production PII masking.")
+    model = FakeChatModel(script=[
+        extraction([req]), judged([match(req, "strong", ("Built 9 PII tools.", ["c-g"]))])])
+    (row,) = JobMatchAgent(MapRetriever({req: [gaps]}), model).run("jd").result.matches
+    assert row.verdict == "gap"

@@ -115,7 +115,8 @@ def test_fetch_extra_uses_content_hash_as_commit(tmp_path: Path) -> None:
     doc = fetch_extra(f, now=NOW)
     assert doc.source == "extra"
     assert doc.path == "extra.md"
-    assert doc.view_url == "content/extra.md"
+    assert doc.view_url.startswith("https://github.com/")
+    assert doc.view_url.endswith("/backend/content/extra.md")
     assert doc.commit.startswith("sha256:") and len(doc.commit) == len("sha256:") + 64
     assert doc.text == "# Extra\n\n## Known gaps\n"
     f.write_bytes(b"# Extra\n\n## Known gaps\n\nchanged\n")

@@ -22,7 +22,7 @@ from app.agents.research import (
     format_chunks,
 )
 from app.budget import BudgetLike
-from app.guards.output import check_citations, check_numbers
+from app.guards.output import CheckResult, Dropped, check_citations, check_numbers
 from app.retrieval.chunk import Chunk
 from app.retrieval.fuse import Retrieval
 
@@ -54,6 +54,15 @@ _YEARS = re.compile(r"\byears?\b", re.IGNORECASE)
 # such a plan as experience, so it never sees these lists. The list ends at "Applied in:"; a chunk
 # can also start in the middle of one, without its heading.
 _PLANS_START, _PLANS_END = "At larger scale, I would add", "Applied in:"
+# Where a claim can be cut so that the part before an unsupported number still stands.
+_CLAUSE = re.compile(
+    r"\s*(?:,(?!\d)|[;(\u2013\u2014]|\b(?:but|though|although|which|while|totall?ing)\b)"
+)
+_OPENS_CLAUSE = re.compile(r"(?:while|though|although)\b", re.IGNORECASE)
+# A name in a requirement: UiPath, LangGraph, SQL, AWS (a capital after the first letter).
+_NAME = re.compile(r"\b[A-Za-z]+[A-Z][A-Za-z]*\b")
+MIN_CLAIM_WORDS = 4
+UNCHECKED_TEXT = "The cited source shows related work, but the details could not be confirmed."
 GAP_TEXT = "No evidence found in the public content."
 
 
@@ -129,6 +138,51 @@ def without_plans(chunk: Chunk) -> Chunk:
         if not in_plans:
             kept.append(line)
     return replace(chunk, text="\n".join(kept))
+
+
+def _has_word(text: str, word: str) -> bool:
+    return re.search(rf"(?<!\w){re.escape(word)}(?!\w)", text, re.IGNORECASE) is not None
+
+
+def check_names(claims: Sequence[Claim], req: str, texts: dict[str, str]) -> CheckResult[Claim]:
+    """Drop a claim that uses a name from the requirement which none of its chunks mentions:
+    live, "used UiPath from 2020 to 2026" cited a job history that never says UiPath."""
+    names = sorted(set(_NAME.findall(req)))
+    kept: list[Claim] = []
+    dropped: list[Dropped[Claim]] = []
+    for claim in claims:
+        cited = "\n".join(texts.get(cid, "") for cid in claim.chunk_ids)
+        missing = [n for n in names if _has_word(claim.text, n) and not _has_word(cited, n)]
+        if missing:
+            dropped.append(Dropped(claim, "names not in cited chunks: " + ", ".join(missing)))
+        else:
+            kept.append(claim)
+    return CheckResult(kept, dropped)
+
+
+def _named_source(req: str, ids: Sequence[str], texts: dict[str, str]) -> Claim | None:
+    """A claim the code can make itself: a chunk found for the requirement names what it asks,
+    in a line that does not say he has not done it."""
+    for name in _NAME.findall(req):
+        for cid in ids:
+            lines = texts.get(cid, "").split("\n")
+            if any(_has_word(ln, name) and not _has_word(ln, "not") for ln in lines):
+                return Claim(text=f"The cited source mentions {name}.", chunk_ids=[cid])
+    return None
+
+
+def _supported_part(claim: Claim, req: str, texts: dict[str, str]) -> Claim | None:
+    """The longest start of a claim, cut at a clause, that passes the number and name checks."""
+    if _OPENS_CLAUSE.match(claim.text):
+        return None  # "While he used X" is not a sentence
+    for m in reversed(list(_CLAUSE.finditer(claim.text))):
+        text = claim.text[: m.start()].rstrip(" ,;")
+        if len(text.split()) < MIN_CLAIM_WORDS:
+            return None
+        part = Claim(text=f"{text}.", chunk_ids=claim.chunk_ids)
+        if check_names(check_numbers([part], texts).kept, req, texts).kept:
+            return part
+    return None
 
 
 def _norm(text: str) -> str:
@@ -249,10 +303,13 @@ class JobMatchAgent:
             lines = [f"{i}. {r} (chunks: {', '.join(c.id for c in found[r])})"
                      for i, r in enumerate(with_chunks, start=1)]
             human = (f"Chunks:\n\n{format_chunks(list(unique.values()))}\n\n"
-                     "Requirements:\n" + "\n".join(lines))
+                     f"Requirements ({len(lines)}, so return {len(lines)} matches):\n"
+                     + "\n".join(lines))
             judged = self._structured(Judgement, self._judge_system, human, "judge", trace)
 
-        matches, kept_claims, dropped = self._verdicts(reqs, with_chunks, judged, unique)
+        matches, kept_claims, dropped = self._verdicts(
+            reqs, with_chunks, judged, unique, {r: [c.id for c in found[r]] for r in reqs}
+        )
         summary = fallback_summary(matches)
         if judged is not None and judged.summary.strip() and kept_claims:
             ids = sorted({cid for c in kept_claims for cid in c.chunk_ids})
@@ -279,9 +336,12 @@ class JobMatchAgent:
         sent: list[str],
         judged: Judgement | None,
         chunks: dict[str, Chunk],
+        found: dict[str, list[str]],
     ) -> tuple[list[RequirementMatch], list[Claim], list[dict[str, object]]]:
         """One match per requirement, in order. A requirement that was not sent, that the judge
-        skipped, or whose evidence fails the citation or number check is a gap."""
+        skipped, or whose evidence cites nothing we sent is a gap. When the number and name
+        checks drop all the evidence, the supported part of a claim is kept ("lists UiPath, but
+        the 4+ years are not stated"), or a neutral claim, and the verdict is at most partial."""
         theirs = judged.matches if judged is not None else []
         by_text = {_norm(m.requirement): m for m in theirs}
         by_position = dict(zip(sent, theirs, strict=False)) if len(theirs) == len(sent) else {}
@@ -292,15 +352,26 @@ class JobMatchAgent:
         for req in reqs:
             judge = by_text.get(_norm(req)) or by_position.get(req) if req in sent else None
             kept: list[Claim] = []
+            verdict = judge.verdict if judge is not None else "gap"
             if judge is not None and judge.verdict != "gap":
                 cited = check_citations(judge.evidence, texts.keys())
                 grounded = check_numbers(cited.kept, texts)
-                kept = grounded.kept
-                for d in cited.dropped + grounded.dropped:
+                named = check_names(grounded.kept, req, texts)
+                kept = named.kept
+                failed = grounded.dropped + named.dropped
+                for d in cited.dropped + failed:
                     dropped.append({"text": d.claim.text, "chunk_ids": d.claim.chunk_ids,
                                     "reason": d.reason})
+                if not kept and failed:
+                    kept = [p for d in failed
+                            if (p := _supported_part(d.claim, req, texts)) is not None]
+                    if not kept and (source := _named_source(req, found[req], texts)):
+                        kept = [source]
+                    if not kept and _YEARS.search(req):  # it repeated the employer's years
+                        kept = [Claim(text=UNCHECKED_TEXT, chunk_ids=failed[0].claim.chunk_ids)]
+                    verdict = "partial"
             if judge is not None and kept:
-                matches.append(RequirementMatch(requirement=req, verdict=judge.verdict,
+                matches.append(RequirementMatch(requirement=req, verdict=verdict,
                                                 evidence=kept))
                 kept_all += kept
             else:
