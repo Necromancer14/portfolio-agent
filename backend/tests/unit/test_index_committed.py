@@ -5,6 +5,7 @@ fails the run; on a laptop they skip with a message.
 """
 
 import os
+import re
 import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
@@ -73,6 +74,20 @@ def test_index_has_no_blocklisted_terms(con: sqlite3.Connection) -> None:
     hits += [("chunks", r[0], bl.matches(f"{r[1]}\n{r[2]}")) for r in chunk_rows]
     hits = [h for h in hits if h[2]]
     assert hits == [], f"blocklisted terms (by number) in the index: {hits}"
+
+
+# Working notes and fill-in-later text that a finished page never contains.
+DRAFT = re.compile(
+    r"\bdraft\s*\(|\bpost draft\b|\b[XYZ]%|\(fill (?:in|[XYZ])\b|do not post|lorem ipsum"
+    r"|\b(?:TODO|TBD|FIXME|WIP)\b",
+    re.IGNORECASE,
+)
+
+
+def test_index_has_no_draft_text(con: sqlite3.Connection) -> None:
+    rows = con.execute("select id, section_path, text from chunks").fetchall()
+    hits = [(r[0], m.group(0)) for r in rows if (m := DRAFT.search(f"{r[1]}\n{r[2]}"))]
+    assert hits == [], f"draft text in the index: {hits}"
 
 
 # T1.10 on the real index: hashes, not timestamps

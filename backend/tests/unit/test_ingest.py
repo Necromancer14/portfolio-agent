@@ -6,6 +6,7 @@ import pytest
 
 from app.retrieval.ingest import (
     Source,
+    drop_sections,
     fetch_extra,
     fetch_source,
     load_sources,
@@ -29,6 +30,24 @@ def test_load_sources_reads_toml(tmp_path: Path) -> None:
         f'[[source]]\nname = "s"\nrepo = "O/r"\ncommit = "{SHA}"\nfiles = ["README.md"]\n'
     )
     assert load_sources(f) == [Source(name="s", repo="O/r", commit=SHA, files=["README.md"])]
+
+
+def test_drop_sections_removes_one_section_and_its_subsections() -> None:
+    text = "# A\n\nkeep\n\n## Draft\n\nX% right\n\n### Sub\n\nmore\n\n## Next\n\nkeep too\n"
+    assert drop_sections(text, ["Draft"]) == "# A\n\nkeep\n\n## Next\n\nkeep too\n"
+    assert drop_sections(text, []) == text
+
+
+def test_drop_sections_stops_when_the_heading_is_missing() -> None:
+    with pytest.raises(ValueError, match="'Draft'"):
+        drop_sections("# A\n\ntext\n", ["Draft"])
+
+
+def test_fetch_source_applies_exclude_sections() -> None:
+    src = Source(name="s", repo="O/r", commit=SHA, files=["A.md"], exclude_sections={"A.md": ["D"]})
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, text="# A\n\nok\n\n## D\n\nno\n"))
+    with httpx.Client(transport=transport) as client:
+        assert fetch_source(client, src)[0].text == "# A\n\nok\n\n"
 
 
 def test_load_sources_rejects_unpinned_commit(tmp_path: Path) -> None:

@@ -50,8 +50,9 @@ COI_CHUNKS = {
     "portfolio-projects-coi-agent-readme-md-01",
     "portfolio-index-html-00",
     "portfolio-index-html-01",
+    "portfolio-index-html-02",
     "portfolio-readme-md-01",
-    "portfolio-readme-md-02",
+    "portfolio-readme-md-03",
 }
 T2_10_QUESTION = "Has Maaz built a voice agent?"
 NEGATION = re.compile(r"\b(no|not|never|none|doesn't|does not|hasn't|has not|isn't)\b")
@@ -187,7 +188,7 @@ def test_t2_11_report_for_review(golden_runs: list[Run]) -> None:
 def test_t2_11_no_in_scope_golden_question_abstains(golden_runs: list[Run]) -> None:
     abstained = [(r.question, round(r.best_cosine, 4)) for r in golden_runs
                  if r.reply.answer.status == "abstained"]
-    assert abstained == [], f"in-scope questions that abstained (threshold 0.55): {abstained}"
+    assert abstained == [], f"in-scope questions that abstained (threshold 0.565): {abstained}"
 
 
 def test_t2_11_every_claim_has_valid_citations(golden_runs: list[Run]) -> None:

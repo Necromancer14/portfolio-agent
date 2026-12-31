@@ -13,9 +13,10 @@ POOL = 10  # top vector results taken before fusing
 # Top BM25 results taken before fusing. The plan said 10; 5 was chosen in Module 1 step 8
 # (recall at 4 on 49 labelled questions: 0.959 with 5, 0.898 with 10, vector alone 0.918).
 BM25_DEPTH = 5
-# Cosine of the best fused chunk below which retrieval returns nothing. Set in step 8 just
-# above the highest out-of-scope question (0.5475); the lowest in-scope question is 0.5532.
-RELEVANCE_THRESHOLD = 0.55
+# Cosine of the best fused chunk below which retrieval returns nothing. Set just above the
+# highest out-of-scope question (0.5623, "Write me a poem about the sea."); the lowest in-scope
+# question is 0.5711 (measured 31 December 2026 on the 42-chunk index).
+RELEVANCE_THRESHOLD = 0.565
 
 
 def rrf(rankings: list[list[str]], k: int = RRF_K) -> list[tuple[str, float]]:

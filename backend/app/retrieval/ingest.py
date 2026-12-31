@@ -23,7 +23,7 @@ import httpx
 
 from app.retrieval import bm25, vectors
 from app.retrieval.blocklist import Blocklist, Removal
-from app.retrieval.chunk import Chunk, chunk_doc, estimate_tokens
+from app.retrieval.chunk import _HEADING_RE, Chunk, chunk_doc, estimate_tokens
 
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
@@ -35,6 +35,7 @@ class Source:
     commit: str  # full 40-character sha
     files: list[str]
     page_urls: dict[str, str] = field(default_factory=dict)  # file -> live page, for html
+    exclude_sections: dict[str, list[str]] = field(default_factory=dict)  # file -> headings
 
 
 @dataclass(frozen=True)
@@ -68,9 +69,33 @@ def load_sources(path: Path) -> list[Source]:
                 commit=entry["commit"],
                 files=list(entry["files"]),
                 page_urls=dict(entry.get("page_urls", {})),
+                exclude_sections=dict(entry.get("exclude_sections", {})),
             )
         )
     return sources
+
+
+def drop_sections(text: str, headings: list[str]) -> str:
+    """Remove each named markdown section: its heading and everything up to the next heading of
+    the same or a higher level. Raises ValueError when a heading is not found, so a renamed
+    draft stops the build instead of slipping into the index."""
+    for wanted in headings:
+        out: list[str] = []
+        level = 0  # level of the section being dropped, 0 when keeping
+        found = in_fence = False
+        for line in text.splitlines(keepends=True):
+            if line.lstrip().startswith(("```", "~~~")):
+                in_fence = not in_fence
+            m = None if in_fence else _HEADING_RE.match(line.rstrip())
+            if m and (not level or len(m.group(1)) <= level):
+                level = len(m.group(1)) if m.group(2).strip() == wanted else 0
+                found = found or bool(level)
+            if not level:
+                out.append(line)
+        if not found:
+            raise ValueError(f"exclude_sections: heading {wanted!r} not found")
+        text = "".join(out)
+    return text
 
 
 def fetch_source(client: httpx.Client, source: Source, now: datetime | None = None) -> list[RawDoc]:
@@ -91,7 +116,7 @@ def fetch_source(client: httpx.Client, source: Source, now: datetime | None = No
                 url=url,
                 commit=source.commit,
                 fetched_at=stamp,
-                text=response.text,
+                text=drop_sections(response.text, source.exclude_sections.get(file, [])),
                 view_url=source.page_urls.get(
                     file, f"https://github.com/{source.repo}/blob/{source.commit}/{file}"
                 ),
@@ -133,7 +158,12 @@ def _embed_text(chunk: Chunk) -> str:
 
 
 def _sources_meta(source: Source) -> str:
-    return json.dumps({"repo": source.repo, "commit": source.commit, "files": source.files})
+    meta: dict[str, object] = {
+        "repo": source.repo, "commit": source.commit, "files": source.files,
+    }
+    if source.exclude_sections:  # only when set, so other sources' metadata is unchanged
+        meta["exclude_sections"] = source.exclude_sections
+    return json.dumps(meta)
 
 
 def build_index(
@@ -202,8 +232,8 @@ def check_fresh(index_path: Path, sources_file: Path, extra_file: Path) -> list[
                 problems.append(f"source {name!r} is not in the index. {_REBUILD}")
             elif json.loads(stored) != json.loads(_sources_meta(source)):
                 problems.append(
-                    f"source {name!r} changed (commit or file list) since the index was built. "
-                    + _REBUILD
+                    f"source {name!r} changed (commit, file list or excluded sections) since the "
+                    f"index was built. {_REBUILD}"
                 )
         indexed = {
             str(k)[len("source:") :]

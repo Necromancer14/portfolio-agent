@@ -10,3 +10,7 @@
 ## Availability
 
 Maaz can join on 15 days' notice.
+
+## Interviews
+
+Maaz prefers to interview online first. Once he has a job offer, he can travel wherever needed.
