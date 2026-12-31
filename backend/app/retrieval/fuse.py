@@ -26,11 +26,12 @@ RELEVANCE_THRESHOLD = 0.565
 # After a failed query embedding, search by keyword only for this long before trying again, so a
 # job description with 12 requirements does not wait for 12 timeouts.
 EMBED_PAUSE_S = 60.0
-# Left out of a keyword-only search, which has no relevance gate.
+# Left out of a keyword-only search, which has no relevance gate. "problem" and "solve" are in
+# every case study, so they would outrank the project the question names.
 _COMMON_WORDS = frozenset(
     "a about an and are at by can did do does for from has have he her him his how i in is it "
-    "maaz me my of on or tell that the their they this to was what when where which who why "
-    "will with would you your".split()
+    "maaz me my of on or problem solve solves tell that the their they this to was what when "
+    "where which who why will with would you your".split()
 )
 
 
