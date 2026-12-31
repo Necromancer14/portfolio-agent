@@ -431,3 +431,16 @@ def test_a_known_gap_is_never_turned_into_a_neutral_claim() -> None:
         extraction([req]), judged([match(req, "strong", ("Built 9 PII tools.", ["c-g"]))])])
     (row,) = JobMatchAgent(MapRetriever({req: [gaps]}), model).run("jd").result.matches
     assert row.verdict == "gap"
+
+
+def test_one_unknown_source_does_not_drop_a_claim_with_a_valid_one() -> None:
+    """Live finding: one wrong id among three turned a strong row into a gap."""
+    def row(claim: str, ids: list[str]) -> Any:
+        model = FakeChatModel(script=[
+            extraction(["Python"]), judged([match("Python", "strong", (claim, ids))])])
+        return JobMatchAgent(MapRetriever({"Python": [PY]}), model).run("jd").result.matches[0]
+
+    good = row("Builds agents in Python.", ["c-py", "made-up"])
+    assert (good.verdict, good.evidence[0].chunk_ids) == ("strong", ["c-py"])
+    assert row("Builds agents in Python.", ["made-up"]).verdict == "gap"
+    assert row("Has 9 years of Python.", ["c-py", "made-up"]).verdict == "gap"

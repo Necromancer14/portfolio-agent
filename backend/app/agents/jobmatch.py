@@ -140,6 +140,16 @@ def without_plans(chunk: Chunk) -> Chunk:
     return replace(chunk, text="\n".join(kept))
 
 
+def _known_sources(claims: Sequence[Claim], texts: dict[str, str]) -> list[Claim]:
+    """Claims without the chunk ids we never sent, when they also cite one we did. The number
+    and name checks then use the real sources only."""
+    return [
+        Claim(text=c.text, chunk_ids=known)
+        if (known := [i for i in c.chunk_ids if i in texts]) else c
+        for c in claims
+    ]
+
+
 def _has_word(text: str, word: str) -> bool:
     return re.search(rf"(?<!\w){re.escape(word)}(?!\w)", text, re.IGNORECASE) is not None
 
@@ -354,7 +364,7 @@ class JobMatchAgent:
             kept: list[Claim] = []
             verdict = judge.verdict if judge is not None else "gap"
             if judge is not None and judge.verdict != "gap":
-                cited = check_citations(judge.evidence, texts.keys())
+                cited = check_citations(_known_sources(judge.evidence, texts), texts.keys())
                 grounded = check_numbers(cited.kept, texts)
                 named = check_names(grounded.kept, req, texts)
                 kept = named.kept
