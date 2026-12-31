@@ -2,10 +2,12 @@
 
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 
-export type WireKind = "strong" | "partial" | "gap";
+import { turn } from "./Words";
+
+export type WireKind = "strong" | "partial" | "gap" | "seek";
 // `from` and `to` name elements inside the board by their data-from and data-to. A wire without
 // a `to` stays open: a short line that ends in an empty ring.
-export type Wire = { from: string; to: string | null; kind: WireKind; dim?: boolean };
+export type Wire = { from: string; to: string | null; kind: WireKind; dim?: boolean; lit?: boolean };
 
 const MIN_WIDTH = 840; // under this the board is one column and the CSS hides the wires
 const OPEN_LENGTH = 52;
@@ -62,12 +64,13 @@ export default function Board({
       wires.forEach((wire, i) => {
         const from = find("from", wire.from);
         const to = wire.to === null ? null : find("to", wire.to);
-        const path = svg.current?.children[i];
-        if (!from || !path || (wire.to !== null && !to)) return;
+        const group = svg.current?.children[i];
+        if (!from || !group || (wire.to !== null && !to)) return;
         // several wires from one box leave it at different heights
         const siblings = wires.filter((w) => w.from === wire.from);
         const share = (siblings.indexOf(wire) + 1) / (siblings.length + 1);
-        path.setAttribute("d", wirePath(boxIn(el, from), to && boxIn(el, to), share));
+        const d = wirePath(boxIn(el, from), to && boxIn(el, to), share);
+        for (const path of group.children) path.setAttribute("d", d);
       });
     };
     draw();
@@ -80,8 +83,16 @@ export default function Board({
   return (
     <div ref={board} className={`board ${className}`}>
       <svg ref={svg} className="wires" aria-hidden="true">
-        {wires.map((w) => (
-          <path key={`${w.from}-${w.to}`} className={w.dim ? `${w.kind} dim` : w.kind} />
+        {wires.map((w, i) => (
+          <g
+            key={`${w.from}-${w.to}`}
+            className={`${w.kind}${w.dim ? " dim" : ""}${w.lit ? " lit" : ""}`}
+            style={turn(i)}
+          >
+            {/* the line, drawn once; then the light that travels along it */}
+            <path className="line" pathLength={w.kind === "strong" ? 1 : undefined} />
+            {(w.kind === "strong" || w.kind === "seek") && <path className="light" pathLength={100} />}
+          </g>
         ))}
       </svg>
       {children}

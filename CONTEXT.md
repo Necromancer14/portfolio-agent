@@ -131,6 +131,9 @@ Project state for Portfolio Agent. Spec: docs/BUILD_PLAN.md. Update at the end o
 - **Starters:** in `lib/site.ts`, three research questions and "Try a sample job". The facts and links about Maaz on the start screen are in `lib/site.ts` and `components/Home.tsx`, all from the portfolio page.
 - **"Contact Maaz"** goes to the portfolio's contact section until Module 7 has the request form.
 - **Theme toggle** in the header, kept in `localStorage` (`theme`, the portfolio's key); dark stays the default.
+- **Motion (Maaz: "similar to my portfolio but add lots of animations"):** the portfolio's grid, glow, round cursor, floating 3D keys, key-shaped buttons and drawn signature, plus light that travels along the lines. `components/Motion.tsx` holds the only pointer and scroll listeners and writes CSS variables; the rest is CSS in `globals.css`. No new dependency. Animations start when a part appears, so they also work when a saved answer arrives all at once.
+- **No motion:** `<html data-motion="off">` ends every animation at once. The system setting (`prefers-reduced-motion`) decides, "Animations on or off" on the start page overrules it (`localStorage` key `motion`). Scripts ask `motionOk()` in `lib/motion.ts`. New animations need no fallback of their own.
+- **Typed examples** in the empty job box light up one proof each (`asks` in `components/Home.tsx`); every pair must be true on the portfolio.
 - **Archivo** is now shipped (`app/fonts/archivo.woff2`, the portfolio's file) through `next/font/local`. No new dependency and no new env var.
 
 ### Module 9 decisions (guardrails and security)

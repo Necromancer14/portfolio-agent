@@ -2,6 +2,7 @@ import { sourceName, type Message } from "../lib/chat";
 import { CONTACT_URL } from "../lib/site";
 import type { Citation } from "../lib/types";
 import Board, { type Wire } from "./Board";
+import Words, { turn } from "./Words";
 
 /** The number of a source, linked. The citations arrive just after the text that uses them. */
 export function Cites({ sources, citations }: { sources: number[]; citations: Citation[] }) {
@@ -62,8 +63,13 @@ export default function Answer({ message }: { message: Message }) {
           <PlainText text={answer} />
         ) : (
           claims.map((claim, i) => (
-            <p key={i} className={i === 0 ? "lead" : "rest"} data-from={`claim-${i}`}>
-              {claim.text}
+            <p
+              key={i}
+              className={i === 0 ? "lead" : "rest rise"}
+              style={turn(i + 2)}
+              data-from={`claim-${i}`}
+            >
+              {i === 0 ? <Words text={claim.text} /> : claim.text}
               <Cites sources={claim.sources} citations={citations} />
             </p>
           ))
@@ -71,12 +77,12 @@ export default function Answer({ message }: { message: Message }) {
       </div>
       {citations.length > 0 && (
         <ol className="sources" aria-label="Sources">
-          {citations.map((c) => {
+          {citations.map((c, i) => {
             const { name, place } = sourceName(c);
             return (
-              <li key={c.n}>
+              <li key={c.n} className="rise" style={turn(i + 3)}>
                 <a
-                  className="card"
+                  className="card tilt port"
                   data-to={`source-${c.n}`}
                   href={c.url}
                   target="_blank"

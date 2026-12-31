@@ -7,6 +7,7 @@ import type { Citation, JobMatchRow, Verdict } from "../lib/types";
 import { Cites } from "./Answer";
 import Board, { type Wire } from "./Board";
 import JobMatchTable, { GAP_TEXT, VERDICT_LABEL } from "./JobMatchTable";
+import Words, { turn } from "./Words";
 
 type Match = NonNullable<Message["jobMatch"]>;
 type Props = { match: Match; citations: Citation[]; busy: boolean };
@@ -67,7 +68,7 @@ function Connections({ match, citations }: Omit<Props, "busy">) {
           <h3>{match.role_title ?? "The job"}</h3>
           <ul>
             {match.matches.map((row, i) => (
-              <li key={i}>
+              <li key={i} className="rise" style={turn(i)}>
                 <button
                   type="button"
                   data-from={`req-${i}`}
@@ -87,10 +88,11 @@ function Connections({ match, citations }: Omit<Props, "busy">) {
           </p>
         </div>
         <ul className="evidence">
-          {cards.map((card) => (
+          {cards.map((card, i) => (
             <li
               key={card.key}
-              className={from !== null && !lit.has(card.key) ? "card dim" : "card"}
+              className={`card port rise${from !== null && !lit.has(card.key) ? " dim" : ""}`}
+              style={turn(i + 3)}
               data-to={card.key}
               data-verdict={card.verdict}
             >
@@ -108,7 +110,7 @@ function Connections({ match, citations }: Omit<Props, "busy">) {
       {/* phone: each requirement directly above its evidence */}
       <ol className="match-stack">
         {match.matches.map((row, i) => (
-          <li key={i} data-verdict={row.verdict}>
+          <li key={i} className="reveal" data-verdict={row.verdict}>
             <div className="paper">
               <span>{row.requirement}</span>
               <i data-verdict={row.verdict}>{VERDICT_LABEL[row.verdict]}</i>
@@ -137,7 +139,17 @@ export default function JobMatch({ match, citations, busy }: Props) {
   return (
     <>
       <div className="match-head">
-        <h2>{headline(match.matches)}</h2>
+        <div>
+          <h2>
+            <Words text={headline(match.matches)} />
+          </h2>
+          {/* the headline in one picture: a block for every requirement */}
+          <div className="score" aria-hidden="true">
+            {match.matches.map((row, i) => (
+              <i key={i} data-verdict={row.verdict} style={turn(i)} />
+            ))}
+          </div>
+        </div>
         <div className="views" role="group" aria-label="View">
           {(["connections", "table"] as const).map((v) => (
             <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}>
@@ -146,7 +158,7 @@ export default function JobMatch({ match, citations, busy }: Props) {
           ))}
         </div>
       </div>
-      <p className="sub" data-testid="answer" aria-live="polite" aria-busy={busy}>
+      <p className="sub rise" data-testid="answer" aria-live="polite" aria-busy={busy}>
         {match.summary}
       </p>
       {view === "connections" ? (

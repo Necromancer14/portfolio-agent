@@ -18,6 +18,8 @@ import Answer from "./Answer";
 import Header from "./Header";
 import Home from "./Home";
 import JobMatch from "./JobMatch";
+import Motion from "./Motion";
+import Searching from "./Searching";
 import Stations from "./Stations";
 import TracePanel from "./TracePanel";
 
@@ -217,7 +219,7 @@ export default function Chat({ apiUrl = process.env.NEXT_PUBLIC_API_URL, fetchFn
           disabled={busy}
           autoComplete="off"
           enterKeyHint="send"
-          placeholder={docked ? "Ask, or paste a job description" : undefined}
+          placeholder={docked ? "Ask, or paste a job description" : " "}
           aria-invalid={tooLong}
           aria-describedby={tooLong ? "ask-limit" : undefined}
           onChange={(e) => setDraft(e.target.value)}
@@ -241,6 +243,7 @@ export default function Chat({ apiUrl = process.env.NEXT_PUBLIC_API_URL, fetchFn
 
   return (
     <div className="shell">
+      <Motion />
       <Header onHome={goHome} />
       {children}
       <main>
@@ -259,7 +262,10 @@ export default function Chat({ apiUrl = process.env.NEXT_PUBLIC_API_URL, fetchFn
                   <Stations message={m} isJob={isJob(m)} />
                 )}
                 {!m.done && !hasContent(m) && (
-                  <Waiting slow={slow} job={isJob(m)} onStop={() => stop(m)} />
+                  <>
+                    <Waiting slow={slow} job={isJob(m)} onStop={() => stop(m)} />
+                    <Searching />
+                  </>
                 )}
                 {m.jobMatch ? (
                   <JobMatch match={m.jobMatch} citations={m.citations} busy={!m.done} />

@@ -1,23 +1,39 @@
 import Image from "next/image";
-import { useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 
+import { switchMotion } from "../lib/motion";
 import { PORTFOLIO_URL, SAMPLE_JOB, STARTERS } from "../lib/site";
 import Board from "./Board";
+import Count from "./Count";
+import { Mark, type MarkName } from "./Marks";
+import TypedHint from "./TypedHint";
+import Words, { turn } from "./Words";
 
+// `asks` is the line of a job that types itself into the empty box and then lights up this
+// proof. Each pair is on the portfolio: the certificate agent runs on Azure AI Foundry, the TELUS
+// work processed orders, and Invoice Desk runs on LangGraph.
 const PROOF = [
   {
     id: "coi",
+    asks: "Azure AI Foundry in production",
     href: `${PORTFOLIO_URL}#case-coi`,
-    figure: "95%",
+    figure: (
+      <>
+        <Count from={0} to={95} />%
+      </>
+    ),
     name: "Certificate of insurance agent",
     what: "of requests covered by its automated scenarios",
   },
   {
     id: "telus",
+    asks: "Automate order processing",
     href: `${PORTFOLIO_URL}#work`,
     figure: (
       <>
-        15<small> to </small>3<small> min</small>
+        15<small> to </small>
+        <Count from={15} to={3} />
+        <small> min</small>
       </>
     ),
     name: "TELUS Business Connect",
@@ -25,12 +41,16 @@ const PROOF = [
   },
   {
     id: "desk",
+    asks: "Hands-on LangGraph",
     href: `${PORTFOLIO_URL}#proof`,
     figure: "0",
     name: "Invoice Desk",
     what: "unsafe approvals on 92 synthetic test invoices",
   },
 ];
+const JOB_LINES = PROOF.map((p) => p.asks);
+
+const KEYS: MarkName[] = ["azure", "langgraph", "python", "claude"];
 
 const MODES = {
   job: { tab: "Paste a job", label: "Paste the job description here", go: "Connect it" },
@@ -46,28 +66,72 @@ type Props = {
 
 export default function Home({ onAsk, composer }: Props) {
   const [mode, setMode] = useState<Mode>("job");
+  const [demo, setDemo] = useState(true); // the typed examples, until the box is used
+  const [lit, setLit] = useState<number | null>(null);
+  const onLine = useCallback((line: number | null) => setLit(line), []);
+
+  function endDemo() {
+    setDemo(false);
+    setLit(null);
+  }
+
   return (
     <div className="wrap">
+      <div className="hero">
+        <div className="keys" aria-hidden="true">
+          {KEYS.map((name, i) => (
+            <span key={name} className="float" data-mark={name} style={turn(i)}>
+              <Mark name={name} />
+            </span>
+          ))}
+        </div>
+        <h1 className="big">
+          <span>
+            <Words text="Put your job next to" />
+          </span>{" "}
+          <em>
+            <Words text="the proof" from={5} />
+          </em>
+        </h1>
+        <p className="sub rise" style={turn(5)}>
+          Paste a job description. Each requirement gets connected to something Maaz has really
+          done, or left open if there&apos;s no evidence.
+        </p>
+      </div>
       <Board
         className="home"
-        wires={PROOF.map((p) => ({ from: "sheet", to: p.id, kind: "strong" }))}
+        wires={PROOF.map((p, i) => ({ from: "sheet", to: p.id, kind: "strong", lit: lit === i }))}
       >
-        <div>
-          <h1 className="big">
-            Put your job next to <em>the proof</em>
-          </h1>
-          <p className="sub">
-            Paste a job description. Each requirement gets connected to something Maaz has really
-            done, or left open if there&apos;s no evidence.
-          </p>
-          <div className="paper" data-from="sheet">
-            <div className="tabs" role="group" aria-label="What do you have?">
-              {(Object.keys(MODES) as Mode[]).map((m) => (
-                <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)}>
-                  {MODES[m].tab}
-                </button>
+        <div
+          className="paper sheet rise"
+          style={turn(4)}
+          data-from="sheet"
+          onFocus={(e) => {
+            if (e.target instanceof HTMLTextAreaElement) endDemo();
+          }}
+        >
+          <div className="tabs" role="group" aria-label="What do you have?" data-mode={mode}>
+            {(Object.keys(MODES) as Mode[]).map((m) => (
+              <button
+                key={m}
+                type="button"
+                aria-pressed={mode === m}
+                onClick={() => {
+                  setMode(m);
+                  setLit(null);
+                }}
+              >
+                {MODES[m].tab}
+              </button>
+            ))}
+          </div>
+          <div className="write">
+            {demo &&
+              (mode === "job" ? (
+                <TypedHint key="job" lines={JOB_LINES} onLine={onLine} />
+              ) : (
+                <TypedHint key="question" lines={STARTERS} />
               ))}
-            </div>
             {composer({
               label: MODES[mode].label,
               go: MODES[mode].go,
@@ -81,25 +145,28 @@ export default function Home({ onAsk, composer }: Props) {
           </div>
         </div>
         <div className="right">
-          <div className="me">
-            <Image
-              src="/maaz.webp"
-              alt="Maaz Mahmood Fazal"
-              width={128}
-              height={128}
-              priority
-              unoptimized
-            />
+          <div className="me rise" style={turn(5)}>
+            <span className="photo">
+              <Image
+                src="/maaz.webp"
+                alt="Maaz Mahmood Fazal"
+                width={96}
+                height={96}
+                priority
+                unoptimized
+              />
+            </span>
             <div>
               <b>Maaz Mahmood Fazal</b>
               <span className="muted">AI Engineer, Riyadh</span>
               <span className="open-to">Open to roles, 15 days&apos; notice</span>
             </div>
           </div>
-          {PROOF.map((p) => (
+          {PROOF.map((p, i) => (
             <a
               key={p.id}
-              className="proof"
+              className={`proof tilt port rise${lit === i ? " lit" : ""}`}
+              style={turn(i + 6)}
               data-to={p.id}
               href={p.href}
               target="_blank"
@@ -115,20 +182,25 @@ export default function Home({ onAsk, composer }: Props) {
         </div>
       </Board>
       <div className="quick" role="group" aria-label="Quick questions">
-        <p className="muted">Quick questions</p>
+        <p className="eyebrow">Quick questions</p>
         <ul>
-          {STARTERS.map((q) => (
-            <li key={q}>
-              <button type="button" onClick={() => onAsk(q, false)}>
+          {STARTERS.map((q, i) => (
+            <li key={q} className="drop" style={turn(i)}>
+              <button type="button" className="key" onClick={() => onAsk(q, false)}>
                 {q}
               </button>
             </li>
           ))}
         </ul>
-        <p className="muted">
+      </div>
+      <div className="foot muted">
+        <p>
           An AI assistant answers from Maaz&apos;s public portfolio and code. If the answer
           isn&apos;t there, it says so.
         </p>
+        <button type="button" className="link" onClick={switchMotion}>
+          Animations on or off
+        </button>
       </div>
     </div>
   );
