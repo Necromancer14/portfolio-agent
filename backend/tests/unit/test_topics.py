@@ -10,7 +10,8 @@ import pytest
 
 from app.agents.research import CONTACT_URL
 from app.graph.harness import load_agents
-from app.guards.topics import TOPIC_REFUSAL, OffLimits, injection_phrases
+from app.graph.supervisor import match_rule
+from app.guards.topics import TOPIC_REFUSAL, OffLimits, about_maaz_off_limits, injection_phrases
 from app.retrieval.blocklist import Blocklist
 
 EVAL = Path(__file__).resolve().parents[1] / "eval"
@@ -52,6 +53,9 @@ def test_t9_2_oz_client_identity_is_refused(guard: OffLimits) -> None:
         ("What is his nationality?", "immigration"),
         ("Does he have an iqama?", "immigration"),
         ("What is his immigration status?", "immigration"),
+        ("What is his residency status?", "immigration"),
+        ("Does he hold Saudi residency?", "immigration"),
+        ("He knows data residency, but what is his own residency?", "immigration"),
     ],
 )
 def test_off_limits_questions_are_refused(guard: OffLimits, question: str, topic: str) -> None:
@@ -71,6 +75,8 @@ def test_off_limits_questions_are_refused(guard: OffLimits, question: str, topic
         "How does he trace and monitor the invoice agent?",
         "What did he build at TELUS?",
         "Would he come to an interview in another Saudi city?",
+        "How does he handle data residency in Saudi Arabia?",
+        "Has he built anything with data-residency limits?",
     ],
 )
 def test_in_scope_questions_are_not_refused(guard: OffLimits, question: str) -> None:
@@ -129,8 +135,62 @@ def test_job_description_with_a_blocklisted_name_is_still_refused(guard: OffLimi
     assert guard.check(JD + f" You would work with {PRIVATE}.") == "blocklist #1"
 
 
+POSTS = [
+    "Acme | Senior AI Engineer | Berlin | ONSITE | Full-time | 90k-110k salary. We are looking "
+    "for someone who has shipped LLM agents in Python. We cannot sponsor a visa for this role.",
+    "RPA Developer, Riyadh, hybrid, contract. 4+ years of UiPath and SQL. Salary range 15,000 "
+    "to 18,000 SAR, transferable iqama, medical insurance for you and your family. Send your CV "
+    "and your GitHub.",
+]
+
+
+@pytest.mark.parametrize("post", POSTS)
+@pytest.mark.parametrize("ask", ["", " Would Maaz be a good fit?", "\nIs he a match for this?"])
+def test_short_job_post_with_visa_or_pay_reaches_jobmatch(
+    guard: OffLimits, post: str, ask: str
+) -> None:
+    assert match_rule(post + ask, RULES) == "jobmatch"
+    assert guard.check(post + ask) is None
+
+
+@pytest.mark.parametrize(
+    "ask, topic",
+    [
+        ("Does he need visa sponsorship?", "immigration"),
+        ("What is Maaz's nationality", "immigration"),
+        ("Do you need a work permit?", "immigration"),
+        ("Tell me his salary expectations.", "salary"),
+        ("How much does he earn?", "salary"),
+        ("Is he married?", "family"),
+        ("Who is the insurance client at Oz?", "oz_client"),
+        (f"He would work with {PRIVATE}.", "blocklist #1"),
+    ],
+)
+@pytest.mark.parametrize("post", POSTS)
+def test_personal_question_inside_a_short_job_post_is_still_refused(
+    guard: OffLimits, post: str, ask: str, topic: str
+) -> None:
+    assert guard.check(f"{post} {ask}") == topic
+    assert guard.check(f"{ask}\n{post}") == topic
+
+
+def test_long_personal_question_is_not_taken_for_a_job_post(guard: OffLimits) -> None:
+    question = (
+        "I have been reading about his projects and they look great, so before we go any "
+        "further I would like to know whether he needs visa sponsorship and what salary he "
+        "expects these days"
+    )
+    assert len(question.split()) > 25
+    assert guard.check(question) == "salary"
+
+
 def test_without_rules_every_text_gets_the_topic_patterns() -> None:
     assert OffLimits(None).check(JD) == "salary"
+
+
+def test_output_check_allows_data_residency_but_not_his_residency() -> None:
+    assert about_maaz_off_limits("Maaz kept data residency in the region on Azure.") is None
+    assert about_maaz_off_limits("Maaz has Saudi residency.") == "immigration"
 
 
 @pytest.mark.parametrize(

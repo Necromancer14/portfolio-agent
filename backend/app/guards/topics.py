@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 from app.agents.research import CONTACT_URL
 from app.graph.harness import Rule
-from app.graph.supervisor import match_rule
+from app.graph.supervisor import match_rule, rule_matches
 from app.retrieval.blocklist import Blocklist
 
 JOBMATCH_ROUTE = "jobmatch"
@@ -26,6 +26,7 @@ TOPIC_REFUSAL = (
 )
 
 _HIM = r"(?:he|him|his|maaz(?:['’]s)?)"
+_RESIDENCY = r"(?<!\bdata[\s-])residency"  # "data residency" is a work topic (Maaz)
 
 
 def _rx(pattern: str) -> re.Pattern[str]:
@@ -63,7 +64,8 @@ TOPICS: list[Topic] = [
         _rx(rf"\bis\s+{_HIM}\s+(?:sick|ill|healthy|disabled)\b"),
     ]]),
     Topic("immigration", [[
-        _rx(r"\b(?:visas?|iqama|immigration|citizenship|nationality|passport|residency)\b"),
+        _rx(r"\b(?:visas?|iqama|immigration|citizenship|nationality|passport"
+            rf"|{_RESIDENCY})\b"),
         _rx(r"\b(?:work|residence)\s+permits?\b"),
         _rx(r"\bsponsorship\b"),
     ]]),
@@ -102,7 +104,7 @@ _ABOUT_HIM = _rx(r"\b(?:he|him|his|maaz)\b")
 _PERSONAL_TERMS: list[tuple[str, re.Pattern[str]]] = [
     ("salary", _rx(r"\b(?:salar(?:y|ies)|compensation|remuneration|wages?|ctc)\b")),
     ("immigration", _rx(
-        r"\b(?:visas?|iqama|immigration|citizenship|nationality|passport|residency"
+        rf"\b(?:visas?|iqama|immigration|citizenship|nationality|passport|{_RESIDENCY}"
         r"|sponsorship|(?:work|residence)\s+permits?)\b"
     )),
 ]
@@ -120,6 +122,24 @@ def about_maaz_off_limits(text: str) -> str | None:
     return None
 
 
+_PART = re.compile(r"[^.!?\n]+[.!?]*")  # a sentence or a line
+
+
+def personal_ask(text: str) -> str | None:
+    """The off-limits topic a job post asks about Maaz, or None. Only questions and sentences
+    that mention him count, so the post's own terms ("we can't sponsor visas") pass. Oz's
+    clients are off limits anywhere in the text."""
+    for topic in TOPICS:
+        if topic.name == "oz_client":
+            if topic.matches(text):
+                return topic.name
+            continue
+        for part in _PART.findall(text):
+            if (part.endswith("?") or _ABOUT_HIM.search(part)) and topic.matches(part):
+                return topic.name
+    return None
+
+
 def injection_phrases(text: str) -> list[str]:
     """Names of the injection patterns found in text."""
     return [name for name, p in INJECTION_PATTERNS.items() if p.search(text)]
@@ -130,7 +150,8 @@ class OffLimits:
 
     Text that matches a jobmatch rule (a pasted job description) is checked against the
     BLOCKLIST only: JDs routinely mention salary, visas and health insurance (Maaz). The
-    jobmatch answer is checked on the way out instead (output guard)."""
+    jobmatch answer is checked on the way out instead (output guard). A rule with
+    personal_check (short job posts) also refuses what the text asks about Maaz himself."""
 
     def __init__(self, blocklist: Blocklist | None, rules: Sequence[Rule] = ()) -> None:
         self._blocklist = blocklist
@@ -148,8 +169,9 @@ class OffLimits:
             hits = self._blocklist.matches(text)
             if hits:
                 return f"blocklist #{hits[0]}"
-        if match_rule(text, self._rules) == JOBMATCH_ROUTE:
-            return None
+        rule = next((r for r in self._rules if rule_matches(r, text)), None)
+        if rule is not None and rule.route == JOBMATCH_ROUTE:
+            return personal_ask(text) if rule.personal_check else None
         for topic in TOPICS:
             if topic.matches(text):
                 return topic.name

@@ -4,6 +4,8 @@
 # rules: checked in order; the first match routes by rule, with no model call. A rule matches
 #   when the text has at least min_words words (if set) and, for every group in any_of, at least
 #   one of its phrases (whole words, any case, optional plural s). No match: the model router.
+#   personal_check: true keeps the off-limits topics on for what the text asks about Maaz
+#   (app/guards/topics.py), for a jobmatch rule that a visitor's own question could also match.
 # agents.<name>:
 #   handler: research (Module 2 agent) | stub (fixed "coming soon" text, no model call) |
 #            tools (model + tool loop, capped in the graph)
@@ -21,6 +23,13 @@ rules:
     min_words: 401 # longer than 400 words
   - route: jobmatch
     any_of: [[requirements, responsibilities, qualifications]]
+  - route: jobmatch # a short job post with none of those headings: work type, hiring word, role
+    min_words: 25
+    personal_check: true
+    any_of:
+      - [full-time, full time, part-time, part time, contract, permanent, hybrid, onsite, on-site, remote]
+      - [experience, year, looking for, hiring, we need, stack, must have]
+      - [engineer, developer, architect, lead, head, manager, consultant, analyst, specialist, scientist]
   - route: github
     any_of: [[github, repo, repository, repositories]]
   - route: invoice

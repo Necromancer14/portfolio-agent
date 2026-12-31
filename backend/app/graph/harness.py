@@ -119,13 +119,15 @@ class AgentConfig(BaseModel):
 
 class Rule(BaseModel):
     """Matches when the text has at least `min_words` words (if set) and, for every group in
-    `any_of`, at least one of its phrases (whole words, any case, optional plural s)."""
+    `any_of`, at least one of its phrases (whole words, any case, optional plural s).
+    `personal_check` keeps the off-limits topics on for what a jobmatch text asks about Maaz."""
 
     model_config = ConfigDict(extra="forbid")
 
     route: str
     any_of: list[list[str]] = Field(default_factory=list)
     min_words: int | None = Field(default=None, gt=0)
+    personal_check: bool = False
 
     @model_validator(mode="after")
     def _has_a_condition(self) -> "Rule":
