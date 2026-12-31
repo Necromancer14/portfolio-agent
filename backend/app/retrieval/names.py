@@ -5,6 +5,8 @@ import re
 import sqlite3
 from dataclasses import dataclass
 
+from app.retrieval.chunk import Chunk
+
 _WORD = re.compile(r"[^\W_]+")
 # A capitalised word in the middle of a sentence or list, or a word with a later capital (TELUS).
 _CAPITALISED = re.compile(r"(?:\b[a-z]+,? |, )([A-Z][^\W_]{2,})|\b([A-Z][^\W_]*[A-Z][^\W_]*)")
@@ -37,6 +39,13 @@ class Names:
         found = [n for n in self.projects if f" {n} " in plain]
         longest = [n for n in found if not any(n != m and f" {n} " in f" {m} " for m in found)]
         return sorted(longest, key=lambda n: plain.index(f" {n} "))
+
+    def is_other_project(self, chunk: Chunk, projects: list[str]) -> bool:
+        """Whether the chunk is about one project that is not in `projects`: its source or one of
+        its headings is a project title. False for the general pages, which cover many."""
+        parts = [chunk.source, *chunk.section_path.split(" > ")]
+        pages = [p for p in (_plain(s.split(":")[0]) for s in parts) if p.strip() in self.projects]
+        return bool(pages) and not any(f" {p} " in page for page in pages for p in projects)
 
 
 def load_names(con: sqlite3.Connection) -> Names:

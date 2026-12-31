@@ -10,7 +10,7 @@ import time
 import unicodedata
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from itertools import zip_longest
@@ -514,13 +514,22 @@ class ResearchAgent:
         return reply_for(answer, trace)
 
     def _retrieve(self, args: tuple[str, History]) -> Retrieval:
-        """A follow-up is searched with its topic and by itself: it may also be a new topic."""
+        """A follow-up is searched with its topic and by itself: it may also be a new topic. When
+        the topic names a project, the write-ups of other projects are left out: live, "What were
+        the results?" after TELUS listed the figures of four projects as one."""
         question, history = args
         alone = self._retriever.retrieve(question)
         if not history:
             return alone
         topic = topic_of(history, self._names)
-        return merge(self._retriever.retrieve(f"{topic} {question}"), alone)
+        both = f"{topic} {question}"
+        found = merge(self._retriever.retrieve(both), alone)
+        projects = self._names.projects_in(both)  # "what about Invoice Desk?" names a new one
+        if not projects:
+            return found
+        chunks = [c for c in found.chunks if not self._names.is_other_project(c, projects)]
+        ids = {c.id for c in chunks}
+        return replace(found, chunks=chunks, scores=[s for s in found.scores if s.chunk_id in ids])
 
     def _answer(
         self, question: str, history: History, trace: list[TraceEvent]

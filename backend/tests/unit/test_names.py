@@ -104,3 +104,20 @@ def test_a_follow_up_is_searched_with_its_topic(names: Names) -> None:
     ]
     agent.ask("what problem does invoice desk solve", history)
     assert len(retriever.calls) == 3  # names its own topic: one search, no history
+
+
+def test_a_follow_up_leaves_out_the_write_ups_of_other_projects(names: Names) -> None:
+    """Live finding: "What were the results?" after TELUS mixed in three other projects."""
+    class All:
+        def retrieve(self, question: str) -> Retrieval:
+            return Retrieval(list(CHUNKS), 0.9, [ChunkScore(c.id, 1.0, 0.9) for c in CHUNKS])
+
+    model = FakeChatModel(script=[FakeReply(text=json.dumps({"status": "abstained"}))] * 3)
+    agent = ResearchAgent(All(), model, names=names)
+    reply = agent.ask("What were the results?", [turn("what did he build at telus?")])
+    assert reply.trace[0].data["chunk_ids"] == ["telus", "page"]  # the general page stays
+    assert [s["chunk_id"] for s in reply.trace[0].data["scores"]] == ["telus", "page"]
+    reply = agent.ask("what about invoice desk?", [turn("what did he build at telus?")])
+    assert reply.trace[0].data["chunk_ids"] == ["telus", "desk", "page"]  # both are named
+    reply = agent.ask("What were the results?", [turn("Who is he?", "An engineer.")])
+    assert reply.trace[0].data["chunk_ids"] == ["telus", "desk", "page"]  # no project meant
