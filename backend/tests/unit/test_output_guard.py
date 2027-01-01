@@ -294,8 +294,10 @@ def test_a_claim_about_the_chunks_or_cut_off_is_no_answer() -> None:
     bad = [
         "Maaz has not provided information about certifications in the available chunks.",
         "Workbay has a public demo with made-.",
+        "After feedback, 6/13% were wrongly abstained.",
     ]
     good = ["The sources found do not show Google Cloud.", "He holds a degree (BS).",
+            "After feedback, 6/45 (13%) were wrongly abstained.",
             "The agent splits each article into chunks."]
     checked = check_wording([claim(t, "a-00") for t in bad + good])
     assert [c.text for c in checked.kept] == good

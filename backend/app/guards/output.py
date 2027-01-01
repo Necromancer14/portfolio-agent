@@ -326,6 +326,7 @@ _ASIDE = _re(r"\s*\([^()]*\bchunks?\b[^()]*\)")  # "(dates stated in chunk)"
 _NOT_AN_ANSWER = _re(
     r"\b(?:available|provided|retrieved)\s+chunks?\b"
     r"|\b(?:not\s+provided?|no|lacks?)\s+(?:any\s+)?information\b|[-\u2013(,]\s*\.?\s*$"
+    r"|\b\d+/\d+(?:\.\d+)?\s?%"  # "6/13%", garbled from "6/45 (13%)"
 )
 
 
