@@ -4,7 +4,7 @@
 [[source]]
 name = "portfolio"
 repo = "Necromancer14/maazmahmoodfazal-portfolio"
-commit = "7b2df48749c7ab1407f622b18f919f7948981c4d"
+commit = "f8181cdb393b059956eefd712f1ebeac5763c7e2"
 files = [
   "index.html",
   "README.md",

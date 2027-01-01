@@ -5,11 +5,13 @@ import sqlite3
 
 import pytest
 
-from app.agents.research import ResearchAgent, merge, stands_alone, topic_of
+from app.agents.research import Claim, ResearchAgent, merge, stands_alone, topic_of
+from app.guards.output import check_skills
 from app.retrieval import bm25
 from app.retrieval.chunk import Chunk
 from app.retrieval.fuse import ChunkScore, Retrieval
-from app.retrieval.names import Names, load_names
+from app.retrieval.names import Names, load_names, load_skills
+from tests.conftest import COMMITTED_INDEX
 from tests.fakes import FakeChatModel, FakeReply
 
 
@@ -121,3 +123,48 @@ def test_a_follow_up_leaves_out_the_write_ups_of_other_projects(names: Names) ->
     assert reply.trace[0].data["chunk_ids"] == ["telus", "desk", "page"]  # both are named
     reply = agent.ask("What were the results?", [turn("Who is he?", "An engineer.")])
     assert reply.trace[0].data["chunk_ids"] == ["telus", "desk", "page"]  # no project meant
+
+
+PORTED = (
+    "Workbay's invoice agent was ported from my Python project to TypeScript, with the Python "
+    "tests serving as the specification."
+)
+
+
+def test_a_ported_or_denied_skill_is_not_listed_for_the_project() -> None:
+    # Maaz: "Never say that Workbay uses Python, and don't count it as Python experience."
+    con = sqlite3.connect(":memory:")
+    bm25.create_tables(con)
+    bm25.insert_chunks(con, [
+        chunk("wb", "index.html", "Own work > Workbay",
+              f"## Workbay\n\n{PORTED} Workbay's code is TypeScript, not Python.",
+              source="workbay"),
+        chunk("id", "README.md", "Invoice Desk", "# Invoice Desk\n\nInvoice Desk uses Python.",
+              source="invoice-desk"),
+        chunk("sk", "README.md", "What I work with",
+              "## What I work with\n\n- **Languages:** Python, TypeScript"),
+    ])
+    skills = load_skills(con, frozenset({"workbay", "invoice desk"}))
+    assert set(skills.uses["workbay"]) == {"TypeScript"}
+    assert "Python" in skills.uses["invoice desk"]
+
+
+@pytest.mark.parametrize(
+    ("text", "requirement", "kept"),
+    [
+        ("Workbay uses Python.", "", False),
+        (PORTED.replace("my", "his"), "", True),
+        (PORTED.replace("my", "his"), "Strong Python", False),
+        ("Python is used in his Invoice Desk product.", "Strong Python", True),
+    ],
+)
+def test_the_committed_index_never_makes_workbay_python_proof(
+    text: str, requirement: str, kept: bool
+) -> None:
+    if not COMMITTED_INDEX.is_file():
+        pytest.skip("committed index not built on this machine")
+    con = sqlite3.connect(f"file:{COMMITTED_INDEX.as_posix()}?mode=ro", uri=True)
+    skills = load_names(con).skills
+    con.close()
+    checked = check_skills([Claim(text=text, chunk_ids=["x"])], skills, requirement)
+    assert bool(checked.kept) is kept

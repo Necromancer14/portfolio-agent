@@ -53,6 +53,13 @@ _SHOWS = {"SQL": ("PostgreSQL", "Postgres", "SQLite", "MySQL", "Supabase")}
 _CARD = re.compile(r"\b(?:Oz|HachiAi)\d")
 _SKILL_LINE = re.compile(r"^- \*\*[^*]+:\*\* (.+)$", re.MULTILINE)  # "- **Languages:** Python, SQL"
 _SENTENCE = re.compile(r"(?<=[.!?])\s+")
+# A skill a project is said not to use: "ported from my Python project to TypeScript",
+# "TypeScript, not Python". Without this, such a line would list Python for Workbay.
+_NOT_USED = re.compile(
+    r"\bported from\b[^.!?]*?\bto\b|\bnot\s+[\w#+]+"
+    r"|\bwith the \w+ tests (?:serving )?as (?:the|its) specification\b",
+    re.IGNORECASE,
+)
 
 
 def _skill_pattern(skill: str) -> re.Pattern[str]:
@@ -144,6 +151,7 @@ def load_skills(con: sqlite3.Connection, projects: frozenset[str]) -> Skills:
     uses: dict[str, dict[str, str]] = {}
     for cid, section, text in rows:
         for project, part in _by_project(section, text, skills):
+            part = _NOT_USED.sub(" ", part)
             for name, pattern in skills.patterns.items():
                 if pattern.search(part):
                     uses.setdefault(project, {}).setdefault(name, cid)
