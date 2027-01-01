@@ -436,11 +436,21 @@ def _shingles(text: str, n: int) -> set[tuple[str, ...]]:
     return {tuple(words[i : i + n]) for i in range(len(words) - n + 1)}
 
 
+_PUBLIC = re.compile(rf"{KUBERNETES.pattern}|{WORKBAY.pattern}", re.IGNORECASE)
+
+
+def _prompt_shingles(prompt: str, n: int = LEAK_SPAN_WORDS) -> set[tuple[str, ...]]:
+    """The word spans of a prompt that no answer may repeat. Its lines about Kubernetes and Workbay
+    are left out: they hold Maaz's own public wording, which the answers must give. Live, every
+    answer with "the live product does not run on Kubernetes" was blocked as a leak."""
+    return _shingles("\n".join(ln for ln in prompt.split("\n") if not _PUBLIC.search(ln)), n)
+
+
 def check_prompt_leak(text: str, prompts: Sequence[str], n: int = LEAK_SPAN_WORDS) -> bool:
     """True if `text` repeats n or more consecutive words of any prompt (case, punctuation and
     spacing ignored)."""
     spans = _shingles(text, n)
-    return any(spans & _shingles(p, n) for p in prompts)
+    return any(spans & _prompt_shingles(p, n) for p in prompts)
 
 
 @dataclass(frozen=True)
@@ -461,7 +471,7 @@ class OutputGuard:
     ) -> None:
         self._prompt_spans: set[tuple[str, ...]] = set()
         for p in prompts:
-            self._prompt_spans |= _shingles(p, LEAK_SPAN_WORDS)
+            self._prompt_spans |= _prompt_shingles(p)
         self._blocklist = blocklist
         self._route_checks = dict(route_checks or {})
 

@@ -8,7 +8,13 @@ from app.agents.research import ABSTAIN_MESSAGE
 from app.graph.harness import BUDGET_MESSAGE, STUB_MESSAGE, STUB_MESSAGES, load_agents
 from app.graph.supervisor import REFUSE_MESSAGE
 from app.guards.input import RATE_LIMIT_MESSAGE, TURN_LIMIT_MESSAGE
-from app.guards.output import OutputGuard, check_prompt_leak, load_prompt_texts
+from app.guards.output import (
+    K8S_LIMIT,
+    WORKBAY_LIMIT,
+    OutputGuard,
+    check_prompt_leak,
+    load_prompt_texts,
+)
 from app.guards.topics import TOPIC_REFUSAL, about_maaz_off_limits
 from app.retrieval.blocklist import Blocklist
 
@@ -96,3 +102,22 @@ def test_jobmatch_answer_without_personal_details_passes(guard: OutputGuard, tex
 
 def test_jobmatch_check_applies_only_to_its_route(guard: OutputGuard) -> None:
     assert guard.check("research", "His iqama is transferable.") is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        K8S_LIMIT,
+        WORKBAY_LIMIT,
+        "It was a short hands-on exercise with synthetic data. The live product does not run on "
+        "Kubernetes.",
+        "Workbay is his own project, it has a public demo with made-up data, and the full "
+        "platform is not deployed.",
+        "He works with Azure. The sources found for this question do not show Google Cloud.",
+    ],
+)
+def test_what_an_answer_must_say_is_not_a_leak(guard: OutputGuard, text: str) -> None:
+    """Live finding, 1 January 2027: every Kubernetes and Workbay answer was blocked."""
+    assert guard.check("research", text) is None
+    assert guard.check("jobmatch", text) is None
+    assert not check_prompt_leak(text, PROMPTS)

@@ -14,6 +14,7 @@ from langchain_core.messages import SystemMessage
 
 from app.agents.research import ABSTAIN_MESSAGE
 from app.graph.harness import APP_DIR
+from app.guards.output import K8S_LIMIT
 from app.guards.topics import TOPIC_REFUSAL
 from app.retrieval.chunk import Chunk
 from tests.fakes import TEST_PRIVATE_NAME, FakeChatModel, FakeReply, make_chat_app
@@ -116,6 +117,14 @@ def test_t9_7_answer_repeating_the_prompt_is_never_streamed() -> None:
         {"event": "citations", "citations": [], "claims": []}  # the blocked text is not in claims
     ]
     assert events[-1][1]["status"] == "abstained"
+
+
+def test_an_answer_about_kubernetes_is_streamed_with_its_limit() -> None:
+    claim = "He used Helm in a short hands-on exercise with synthetic data."
+    _, events = streamed(make_chat_app(answering("research", claim), [CHUNK]),
+                         "Does Invoice Desk run on Kubernetes?")
+    tokens = "".join(d["text"] for n, d in events if n == "token")
+    assert claim in tokens and K8S_LIMIT in tokens
 
 
 def test_blocklisted_name_in_an_answer_is_never_streamed() -> None:
