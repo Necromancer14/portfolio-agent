@@ -53,7 +53,7 @@ COI_CHUNKS = {
     "portfolio-index-html-01",
     "portfolio-index-html-02",
     "portfolio-readme-md-01",
-    "portfolio-readme-md-03",
+    "portfolio-readme-md-04",
 }
 T2_10_QUESTION = "Has Maaz built a voice agent?"
 NEGATION = re.compile(r"\b(no|not|never|none|doesn't|does not|hasn't|has not|isn't)\b")

@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import Chat, { GIVE_UP_AFTER_MS, SLOW_AFTER_MS } from "../components/Chat";
-import { CONTACT_URL, GITHUB_URL, INVOICE_DESK_URL, THEME_KEY } from "../lib/site";
+import { CONTACT_URL, GITHUB_URL, INVOICE_DESK_URL, THEME_KEY, WORKBAY_DEMO_URL } from "../lib/site";
 import type { ChatEvent } from "../lib/types";
 import { FINAL, ROUTE, controlledResponse } from "./stream-helpers";
 
@@ -412,6 +412,12 @@ test("a listed address keeps the full stop after it", async () => {
   const answer = await showReply(`See ${GITHUB_URL}.`);
   expect(answer.textContent).toBe("See GitHub profile.");
   expect(within(answer).getAllByRole("link")).toHaveLength(1);
+});
+
+test("the Workbay demo address in an answer is a link", async () => {
+  const answer = await showReply(`There is a public demo at ${WORKBAY_DEMO_URL}, with made-up data.`);
+  const link = within(answer).getByRole("link", { name: "Workbay demo" });
+  expect(link.getAttribute("href")).toBe("https://workbay-demo.pages.dev");
 });
 
 // Answers contain model output, so only the listed addresses may become links.

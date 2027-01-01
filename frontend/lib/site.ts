@@ -8,11 +8,14 @@ export const CONTACT_URL = `${PORTFOLIO_URL}#contact`;
 // Both also in STUB_MESSAGES in backend/app/graph/harness.py.
 export const GITHUB_URL = "https://github.com/Necromancer14";
 export const INVOICE_DESK_URL = "https://invoice-desk-ct8w.onrender.com";
+// Also in backend/content/extra.md.
+export const WORKBAY_DEMO_URL = "https://workbay-demo.pages.dev";
 // The only addresses that become links inside an answer's text, with the text of the link.
 export const ANSWER_LINKS: ReadonlyMap<string, string> = new Map([
   [CONTACT_URL, "contact Maaz"],
   [GITHUB_URL, "GitHub profile"],
   [INVOICE_DESK_URL, "Invoice Desk demo"],
+  [WORKBAY_DEMO_URL, "Workbay demo"],
 ]);
 
 export const SAMPLE_JOB = `AI Engineer, Agentic Systems

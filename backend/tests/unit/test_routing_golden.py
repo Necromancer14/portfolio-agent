@@ -47,3 +47,15 @@ def test_at_least_60_percent_of_the_set_is_routed_by_rule() -> None:
 def test_the_long_job_description_is_over_400_words() -> None:
     (jd,) = [r for r in rows() if r["id"] == "j01"]
     assert len(jd["question"].split()) > 400
+
+
+def test_workbay_questions_never_get_the_github_or_invoice_demo_reply() -> None:
+    rules = load_agents().rules
+    for question in (
+        "What is Workbay, and can I try it?",
+        "Can I try the Workbay invoice agent?",
+        "Is there a GitHub repo for Workbay?",
+        "Can I try Interview Kit on a sample CV?",
+    ):
+        assert match_rule(question, rules) == "research", question
+    assert match_rule("Can I try Invoice Desk?", rules) == "invoice"

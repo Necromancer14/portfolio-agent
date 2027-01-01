@@ -30,6 +30,9 @@ rules:
       - [full-time, full time, part-time, part time, contract, permanent, hybrid, onsite, on-site, remote]
       - [experience, year, looking for, hiring, we need, stack, must have]
       - [engineer, developer, architect, lead, head, manager, consultant, analyst, specialist, scientist]
+  # before github and invoice: Workbay's code is private, and its invoice agent is not the live demo
+  - route: research
+    any_of: [[workbay, interview kit]]
   - route: github
     any_of: [[github, repo, repository, repositories]]
   - route: invoice

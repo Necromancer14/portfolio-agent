@@ -112,7 +112,7 @@ def test_a_rule_to_an_unknown_route_is_refused(tmp_path: Path) -> None:
     path = write_config(
         tmp_path, lambda d: d["rules"].append({"route": "nobody", "any_of": [["x"]]})
     )
-    with pytest.raises(AgentsConfigError, match=r"rules\[6\]\.route"):
+    with pytest.raises(AgentsConfigError, match=r"rules\[7\]\.route"):
         load_agents(path)
 
 

@@ -187,3 +187,15 @@ def test_html_chunks_use_page_url_and_ids() -> None:
     chunks = chunk_doc(doc(HTML, path="index.html", view_url=page))
     assert chunks[0].url == page + "#work"
     assert chunks[0].section_path == "Work"
+
+
+def test_a_slider_card_label_stays_with_its_own_card() -> None:
+    # "In production, Oz" above the next card's title once read as the end of Workbay's card.
+    html = (
+        '<ul><li><p class="dk-tag">Own project</p><h3>Workbay</h3><p>My platform.</p></li>'
+        '<li><p class="dk-tag">In production, Oz</p><h3>COI agent</h3><p>Emails.</p></li></ul>'
+    )
+    assert html_to_markdown(html).split("\n\n") == [
+        "### Workbay", "Own project", "My platform.",
+        "### COI agent", "In production, Oz", "Emails.\n",
+    ]

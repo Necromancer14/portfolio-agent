@@ -63,6 +63,7 @@ _BLOCK = {
     "p", "div", "section", "article", "header", "footer", "main", "ul", "ol", "details",
     "summary", "figure", "figcaption", "blockquote", "pre", "dl", "dt", "dd", "aside", "body",
 }  # fmt: skip
+_CARD_LABEL = "dk-tag"  # a slider card's label ("In production, Oz"), placed above its title
 _HEADINGS = {"h1": 1, "h2": 2, "h3": 3, "h4": 4, "h5": 5, "h6": 6}
 
 
@@ -107,6 +108,8 @@ class _Html2Md(HTMLParser):
         self.last_li = False
         self.rows: list[list[str]] | None = None
         self.cell: list[str] | None = None
+        self.in_label = False
+        self.label = ""  # kept until its card's title is written, so it never ends another card
 
     def _anchor(self) -> str:
         for tag, ident in reversed(self.stack):
@@ -154,6 +157,7 @@ class _Html2Md(HTMLParser):
             self.cell = []
         elif tag in _BLOCK:
             self._flush()
+            self.in_label = _CARD_LABEL in a.get("class", "").split()
 
     def handle_endtag(self, tag: str) -> None:
         if self.skip:
@@ -173,6 +177,9 @@ class _Html2Md(HTMLParser):
             if text:
                 self.out.append("#" * level + " " + text + (f" {{#{ident}}}" if ident else ""))
                 self.last_li = False
+                if self.label:
+                    self.out.append(self.label)
+                    self.label = ""
         elif tag == "li":
             text = " ".join("".join(self.buf).split())
             self.buf = []
@@ -189,6 +196,10 @@ class _Html2Md(HTMLParser):
         elif tag == "table" and self.rows is not None:
             self._emit_table(self.rows)
             self.rows = None
+        elif tag in _BLOCK and self.in_label:
+            self.label = " ".join("".join(self.buf).split())
+            self.buf = []
+            self.in_label = False
         elif tag in _BLOCK:
             self._flush()
 
