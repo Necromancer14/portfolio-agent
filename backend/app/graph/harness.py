@@ -317,6 +317,7 @@ def _jobmatch_graph(
         deps.model_for(cfg.limits),
         budget=deps.budget,
         judge_system=cfg.prompt_path.read_text(encoding="utf-8"),
+        skills=deps.names.skills,
     )
 
     def match(state: RunState) -> RunState:

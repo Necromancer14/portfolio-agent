@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 from app.retrieval.blocklist import Blocklist
+from app.retrieval.names import CONCEPTS, Skills
 
 
 class ClaimLike(Protocol):
@@ -328,6 +329,78 @@ def missing_limits(text: str, stated: str | None = None) -> list[str]:
         if limit.sentence and limit.topic.search(text)
         and not all(s.search(stated) for s in limit.stated)
     ))
+
+
+# ---- skills and projects (Maaz, 1 January 2027): a claim links a skill to a project only when
+# the content lists that skill for that project. Live, a job match said "Python is used in
+# multiple projects such as Invoice Desk and the private Workbay platform"; Workbay is TypeScript.
+
+_NEW_CLAUSE = _re(
+    r"[.;]\s+|,?\s+(?:while|whereas|but)\s+|(?:,\s*)?\band\s+(?=(?:he|it|maaz|built|builds|uses"
+    r"|used|wrote|created|designed|developed|implemented|runs|ran|has|is|was|holds|lists|knows)\b)"
+)
+_NEXT_ITEM = _re(r",?\s+and\s+|,\s+")  # "Python in Invoice Desk and TypeScript in Workbay"
+_HIM = _re(r"\s*(?:he|maaz)\b")
+_BACK = _re(r"\b(?:it|its|this|there|the\s+(?:platform|project|product|agent|code|backend))\b")
+_PORTED = _re(r"\bported\b")  # "ported from his Python project to TypeScript" is true
+
+
+def _skill_clauses(text: str, skills: Skills) -> list[str]:
+    clauses: list[str] = []
+    for part in _NEW_CLAUSE.split(text):
+        start = 0
+        for m in _NEXT_ITEM.finditer(part):
+            rest = part[m.end() :]
+            if any((s := p.match(rest)) and re.match(r"\s+(?:in|for)\s", rest[s.end() :])
+                   for p in skills.patterns.values()):
+                clauses.append(part[start : m.start()])
+                start = m.end()
+        clauses.append(part[start:])
+    return clauses
+
+
+def _wrong_links(text: str, skills: Skills, about: set[str]) -> tuple[list[str], set[str]]:
+    """The "skill in project" pairs the content does not list, and the projects last named."""
+    wrong: list[str] = []
+    for clause in _skill_clauses(text, skills):
+        named = skills.projects_in(clause)
+        if named or (_HIM.match(clause) and not _BACK.search(clause)):
+            about = named
+        if _PORTED.search(clause):
+            continue
+        for skill in sorted(skills.skills_in(clause)):
+            m = skills.patterns[skill].search(clause)
+            if m and (_DENIED_BEFORE.search(clause[: m.start()])
+                      or _DENIED_AFTER.search(clause[m.end() :])):
+                continue
+            wrong += [f"{skill} in {p}" for p in sorted(about)
+                      if skill not in skills.uses.get(p, {})]
+    return wrong, about
+
+
+def check_skills[C: ClaimLike](
+    claims: Sequence[C], skills: Skills, requirement: str = ""
+) -> CheckResult[C]:
+    """Drop a claim that links a skill to a project for which the content does not list it. With a
+    job `requirement` that names skills he has, also drop one whose project shows none of them:
+    a job that asks for Python must not get Workbay as proof."""
+    asked = set(skills.known(requirement)) - CONCEPTS
+    kept: list[C] = []
+    dropped: list[Dropped[C]] = []
+    about: set[str] = set()
+    for claim in claims:
+        wrong, about = _wrong_links(
+            claim.text, skills, about if _GOES_ON.match(claim.text) else set()
+        )
+        if asked and not wrong:
+            wrong = [f"{'/'.join(sorted(asked))} in {p}"
+                     for p in sorted(skills.projects_in(claim.text))
+                     if not asked & skills.uses.get(p, {}).keys()]
+        if wrong:
+            dropped.append(Dropped(claim, "not listed for that project: " + ", ".join(wrong)))
+        else:
+            kept.append(claim)
+    return CheckResult(kept, dropped)
 
 
 # ---- wording: the sources are written by Maaz, so a copied sentence says "I wrote"

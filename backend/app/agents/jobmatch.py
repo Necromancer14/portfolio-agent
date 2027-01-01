@@ -31,12 +31,15 @@ from app.guards.output import (
     check_citations,
     check_limits,
     check_numbers,
+    check_skills,
     extract_numbers,
     missing_limits,
     third_person,
 )
 from app.retrieval.chunk import Chunk
 from app.retrieval.fuse import Retrieval
+from app.retrieval.names import WORKBAY as WORKBAY_PROJECT
+from app.retrieval.names import Skills
 
 MAX_JD_WORDS = 2000
 MAX_REQUIREMENTS = 12
@@ -238,6 +241,20 @@ def _named_source(req: str, ids: Sequence[str], texts: dict[str, str]) -> Claim 
     return None
 
 
+def _skill_source(req: str, skills: Skills) -> Claim | None:
+    """A claim the code can make itself: a project that lists a skill the requirement names, or
+    the skills list. Invoice Desk first, his live product; never Workbay."""
+    for skill in skills.known(req):
+        for project in sorted(skills.uses, key=lambda p: (p != "invoice desk", p)):
+            if project != WORKBAY_PROJECT and (cid := skills.uses[project].get(skill)):
+                name = project.upper() if project in ("ats", "idrf") else project.title()
+                return Claim(text=f"Maaz used {skill} in {name}.", chunk_ids=[cid])
+        if cid := skills.listed.get(skill):
+            return Claim(text=f"Maaz lists {skill} among the tools he works with.",
+                         chunk_ids=[cid])
+    return None
+
+
 def _years_not_stated(req: str, claims: Sequence[Claim], texts: dict[str, str]) -> bool:
     """The requirement asks for years with a tool ("4+ years of UiPath and SQL"), and no cited
     line gives years for each tool it names."""
@@ -249,7 +266,9 @@ def _years_not_stated(req: str, claims: Sequence[Claim], texts: dict[str, str]) 
     return not all(any(_has_word(ln, t) for ln in lines) for t in tools)
 
 
-def _supported_part(claim: Claim, req: str, texts: dict[str, str]) -> Claim | None:
+def _supported_part(
+    claim: Claim, req: str, texts: dict[str, str], skills: Skills
+) -> Claim | None:
     """The longest start of a claim, cut at a clause, that passes the number and name checks."""
     if _OPENS_CLAUSE.match(claim.text):
         return None  # "While he used X" is not a sentence
@@ -258,7 +277,8 @@ def _supported_part(claim: Claim, req: str, texts: dict[str, str]) -> Claim | No
         if len(text.split()) < MIN_CLAIM_WORDS:
             return None
         part = Claim(text=f"{text}.", chunk_ids=claim.chunk_ids)
-        if check_limits(check_names(check_numbers([part], texts).kept, req, texts).kept).kept:
+        named = check_names(check_numbers([part], texts).kept, req, texts).kept
+        if check_limits(check_skills(named, skills, req).kept).kept:
             return part
     return None
 
@@ -274,7 +294,7 @@ def _basic_level(req: str, claims: Sequence[Claim], texts: dict[str, str]) -> bo
     """A cited chunk rates something the requirement names as basic: "Arabic (basic, learning)"."""
     if _has_word(req, "basic") or _has_word(req, "or"):
         return False
-    cited = "\n".join(texts[cid] for c in claims for cid in c.chunk_ids)
+    cited = "\n".join(texts.get(cid, "") for c in claims for cid in c.chunk_ids)
     return any(re.search(rf"\b{word}\s*\(basic\b", cited, re.IGNORECASE)
                for word in re.findall(r"[^\W\d_]+", req))
 
@@ -282,7 +302,7 @@ def _basic_level(req: str, claims: Sequence[Claim], texts: dict[str, str]) -> bo
 def _only_workbay(claims: Sequence[Claim], texts: dict[str, str]) -> bool:
     """All the evidence is Workbay: his own project, so never proof of production experience."""
     def section(cid: str) -> str:
-        return texts[cid].split("\n", 1)[0]
+        return texts.get(cid, "").split("\n", 1)[0]
 
     return all(
         WORKBAY.search(c.text) or all(_WORKBAY_SECTION.search(section(i)) for i in c.chunk_ids)
@@ -323,7 +343,9 @@ class JobMatchAgent:
         budget: BudgetLike | None = None,
         extract_system: str | None = None,
         judge_system: str | None = None,
+        skills: Skills | None = None,
     ) -> None:
+        self._skills = skills or Skills()
         self._retriever = retriever
         self._model = model
         self._budget = budget
@@ -440,6 +462,8 @@ class JobMatchAgent:
                 ok = check_limits([Claim(text=s, chunk_ids=ids)
                                    for s in _SENTENCE_END.split(judged.summary.strip())])
             if ok.kept and not ok.dropped:
+                ok = check_skills(ok.kept, self._skills)
+            if ok.kept and not ok.dropped:
                 summary = third_person(judged.summary.strip())
             else:
                 dropped.append({"text": judged.summary, "reason": ok.dropped[0].reason})
@@ -457,8 +481,8 @@ class JobMatchAgent:
         answer = Answer(status="answered", claims=kept_claims, follow_ups=[])
         return JobMatchReply(result, answer, render(result), trace)
 
-    @staticmethod
     def _verdicts(
+        self,
         reqs: list[str],
         sent: list[str],
         judged: Judgement | None,
@@ -499,15 +523,18 @@ class JobMatchAgent:
                 named = check_names(
                     [_with_named_source(c, req, texts) for c in grounded.kept], req, texts
                 )
-                limited = check_limits(named.kept)
+                linked = check_skills(named.kept, self._skills, req)
+                limited = check_limits(linked.kept)
                 kept = limited.kept
                 failed = grounded.dropped + named.dropped + limited.dropped
-                for d in cited.dropped + failed:
+                for d in cited.dropped + linked.dropped + failed:
                     dropped.append({"text": d.claim.text, "chunk_ids": d.claim.chunk_ids,
                                     "reason": d.reason})
-                if not kept and failed:
-                    kept = [p for d in failed
-                            if (p := _supported_part(d.claim, req, texts)) is not None]
+                if not kept and linked.dropped and (proof := _skill_source(req, self._skills)):
+                    kept = [proof]  # he has the skill; only the project was wrong
+                if not kept and (failed := failed + linked.dropped):
+                    parts = [_supported_part(d.claim, req, texts, self._skills) for d in failed]
+                    kept = [p for p in parts if p is not None]
                     if not kept and (source := _named_source(req, found[req], texts)):
                         kept = [source]
                     if not kept and _YEARS.search(req):  # it repeated the employer's years

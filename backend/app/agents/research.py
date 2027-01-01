@@ -39,6 +39,7 @@ from app.guards.output import (
     check_citations,
     check_limits,
     check_numbers,
+    check_skills,
     check_wording,
     missing_denial,
     missing_limits,
@@ -47,7 +48,7 @@ from app.guards.output import (
 from app.guards.redact import redacting_client
 from app.retrieval.chunk import Chunk
 from app.retrieval.fuse import Retrieval
-from app.retrieval.names import Names
+from app.retrieval.names import Names, Skills
 
 logger = logging.getLogger(__name__)
 
@@ -618,7 +619,7 @@ class ResearchAgent:
             return ABSTAINED, False
         check_start = time.perf_counter()
         checked: tuple[Answer, TraceEvent] = RunnableLambda(_check, name="check").invoke(
-            (parsed, retrieval.chunks, question)
+            (parsed, retrieval.chunks, question, self._names.skills)
         )
         answer, event = checked
         check_ms = round((time.perf_counter() - check_start) * 1000)
@@ -664,17 +665,18 @@ def _demo_link(question: str, claims: Sequence[Claim], texts: Mapping[str, str])
     return [Claim(text=f"The demo is at {found[0][1]}.", chunk_ids=[found[0][0]])]
 
 
-def _check(args: tuple[Answer, list[Chunk], str]) -> tuple[Answer, TraceEvent]:
-    """Citation and number checks. The answer keeps only grounded claims; none left means
-    abstain."""
-    parsed, chunks, question = args
+def _check(args: tuple[Answer, list[Chunk], str, Skills]) -> tuple[Answer, TraceEvent]:
+    """Citation, number, skill and limit checks. The answer keeps only grounded claims; none left
+    means abstain."""
+    parsed, chunks, question, skills = args
     # The model sees each chunk as section_path plus text, so numbers may come from either.
     texts = {c.id: f"{c.section_path}\n{c.text}" for c in chunks}
     claims = parsed.claims if parsed.status == "answered" else []
     cited = check_citations(claims, texts.keys())
     grounded = check_numbers([_with_source(c, texts) for c in cited.kept], texts)
     worded = check_wording(grounded.kept)
-    limited = check_limits(worded.kept)
+    linked = check_skills(worded.kept, skills)
+    limited = check_limits(linked.kept)
     kept = with_limits(
         [Claim(text=third_person(c.text), chunk_ids=c.chunk_ids) for c in limited.kept],
         [d.claim for d in limited.dropped],
@@ -682,7 +684,8 @@ def _check(args: tuple[Answer, list[Chunk], str]) -> tuple[Answer, TraceEvent]:
     kept += _demo_link(question, kept, texts)
     said = " ".join(c.text for c in kept)
     kept += [Claim(text=t, chunk_ids=[LIMIT_CHUNK]) for t in missing_denial(question, said)]
-    dropped = cited.dropped + grounded.dropped + worded.dropped + limited.dropped
+    dropped = (cited.dropped + grounded.dropped + worded.dropped + linked.dropped
+               + limited.dropped)
     event = TraceEvent(
         "check",
         {

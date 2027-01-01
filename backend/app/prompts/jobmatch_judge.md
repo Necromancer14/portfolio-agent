@@ -21,7 +21,7 @@ How to choose the level:
 - A quality of a skill ("clean, testable Python code") is one part with that skill, never a separate one. When the skill is shown, the part is at least "close"; it is "shown" when a chunk also shows the quality, such as tests for his own code.
 - Attitudes and ways of working: "shown" only if a chunk describes that behaviour, not merely a project.
 - Exercises: work a chunk calls an exercise or a training build is "close" for the skill, and "missing" for production use of it. Say in the claim that it was an exercise.
-- Own projects: Workbay is his own project with a public demo, and the full platform is not deployed, so for production experience of what it does it is "close": never "shown", and not "missing" either. Name Workbay in every claim that rests on it. The live Invoice Desk product and the Invoice Desk agent inside Workbay are different things: never mix their facts or test numbers.
+- Own projects: Workbay is his own project with a public demo, and the full platform is not deployed, so for production experience of what it does it is "close": never "shown", and not "missing" either. Name Workbay in every claim that rests on it. Workbay is written in TypeScript, not Python: link a skill to a project only when a chunk about that project names the skill. The live Invoice Desk product and the Invoice Desk agent inside Workbay are different things: never mix their facts or test numbers.
 - Plans: work a chunk describes as a future step, or as something he would add, is not experience. Do not use it as evidence.
 
 Be honest: never raise a level to please the reader. If a claim would not convince a careful recruiter, lower the level.
