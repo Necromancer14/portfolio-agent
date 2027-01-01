@@ -1,0 +1,148 @@
+"""Three checks in code: a listed skill is never a plain gap, a month with a year must be in the
+cited section, and so must years joined to a skill."""
+
+import json
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from app.agents.jobmatch import JobMatch, JobMatchAgent
+from app.agents.research import Claim
+from app.guards.output import check_numbers, check_years
+from app.retrieval.chunk import Chunk
+from app.retrieval.names import Skills, load_names
+from tests.fakes import FakeChatModel, FakeReply
+from tests.unit.test_jobmatch import MapRetriever, chunk
+
+INDEX = Path(__file__).resolve().parents[2] / "content" / "index.sqlite"
+SKILLS_SECTION = "portfolio-readme-md-05"
+OTHER = chunk("c-other", "A help-desk agent with keyword retrieval.")
+
+
+@pytest.fixture(scope="module")
+def skills() -> Skills:
+    return load_names(sqlite3.connect(f"file:{INDEX.as_posix()}?mode=ro", uri=True)).skills
+
+
+def run(skills: Skills, req: str, level: str = "missing", claim: str | list[str] = "",
+        source: Chunk = OTHER, summary: str = "The only gap is this.") -> JobMatch:
+    claims = [claim] if isinstance(claim, str) else claim
+    evidence = [{"text": c, "chunk_ids": [source.id]} for c in claims if c]
+    row = {"requirement": req, "evidence": evidence, "parts": [{"asked": req, "level": level}]}
+    model = FakeChatModel(script=[
+        FakeReply(text=json.dumps({"role_title": None, "requirements": [req]})),
+        FakeReply(text=json.dumps({"matches": [row], "summary": summary})),
+    ])
+    return JobMatchAgent(MapRetriever({req: [source]}), model, skills=skills).run("jd").result
+
+
+@pytest.mark.parametrize("req", ["RAG and vector search.", "Strong Python skills.",
+                                 "Knowledge of Terraform.", "Docker or Podman",
+                                 "Experience with RAG.", "Experience with Docker."])
+def test_a_listed_skill_is_partial_and_cites_the_skills_section(skills: Skills, req: str) -> None:
+    result = run(skills, req)
+    (row,) = result.matches
+    assert row.verdict == "partial"
+    assert [c.chunk_ids for c in row.evidence] == [[SKILLS_SECTION]]
+    assert row.evidence[0].text.startswith("Maaz lists ")
+    assert "only gap" not in result.summary  # the judge wrote that for its own verdict
+
+
+@pytest.mark.parametrize("req", [
+    "Hands-on experience with RAG.", "Proven experience with Python.", "Python experience.",
+    "Strong experience with Docker.", "Extensive experience with SQL.",
+    "Experience building RAG systems.", "Experience with RAG in production.",
+    "Experience with Kubernetes.", "Experience with voice agents in Python.",
+    "Senior experience with Python.", "Experience with leading Python teams.",
+    "RAG in production.", "5+ years of Python.", "Expert in Python.",
+    "Kubernetes and Helm.", "Voice agents built with Python.", "PII masking in Python.",
+    "Machine learning with Python.", "Fine-tuning OpenAI models.",
+    "Fluent Arabic.", "Arabic language skills.", "PyTorch.",
+])
+def test_other_gaps_stay_gaps(skills: Skills, req: str) -> None:
+    (row,) = run(skills, req).matches
+    assert (row.verdict, row.evidence) == ("gap", [])
+
+
+def test_a_verdict_above_gap_is_not_touched(skills: Skills) -> None:
+    claim = "He built a help-desk agent with keyword retrieval."
+    (row,) = run(skills, "RAG.", "shown", claim).matches
+    assert row.verdict == "strong" and row.evidence[0].text == claim
+
+
+JOBS = "| Nov 2020 to Nov 2022 | RPA Developer |\nBS Software Engineering, 2016 to 2020"
+
+
+@pytest.mark.parametrize(("text", "kept"), [
+    ("He worked as a developer from Nov 2020.", True),
+    ("He worked as a developer from November 2020 to Nov. 2022.", True),
+    ("He studied until 2020.", True),
+    ("His roles date from Feb 2020 onward.", False),  # 2020 is there, but not February
+    ("His roles date from February, 2020.", False),
+    ("He started in 2019.", False),
+    ("His Marketing 2020 plan was a study project.", True),  # not March
+])
+def test_a_date_must_be_in_the_cited_section(text: str, kept: bool) -> None:
+    claim = Claim(text=text, chunk_ids=["jobs"])
+    assert bool(check_numbers([claim], {"jobs": JOBS}).kept) == kept
+
+
+def test_a_wrong_date_never_reaches_the_visitor(skills: Skills) -> None:
+    (row,) = run(skills, "4+ years of automation.", "shown",
+                 "The experience summary lists dates from Feb 2020 onward.",
+                 chunk("c-jobs", JOBS)).matches
+    assert row.verdict == "partial" and "2020" not in row.evidence[0].text
+
+
+WORK = ("For six years I have built and supported automation. "
+        "Today that means AI agents on Azure.\nHe has three years of UiPath behind him.")
+
+
+@pytest.mark.parametrize(("text", "kept"), [
+    ("Six years of experience building AI agents on Azure, from discovery to production.", False),
+    ("He has 6 years of experience with Python.", False),
+    ("For six years, he has built AI agents.", False),
+    ("He has six years of UiPath.", False),  # three are stated
+    ("He has 3 years of UiPath.", True),
+    ("He has three years of UiPath and Python.", False),  # not of Python
+    ("He has six years of experience and uses Python.", True),
+    ("He has six years of experience; he builds AI agents.", True),
+    ("He has six years of automation work.", True),
+    ("He builds AI agents with Python.", True),
+])
+def test_years_of_a_skill_need_one_sentence_that_says_so(
+    skills: Skills, text: str, kept: bool
+) -> None:
+    claim = Claim(text=text, chunk_ids=["work"])
+    assert bool(check_years([claim], {"work": WORK}, skills).kept) == kept
+
+
+def test_years_of_a_skill_never_reach_the_visitor(skills: Skills) -> None:
+    result = run(skills, "3+ years building AI systems.", "shown",
+                 "Six years of experience building AI agents on Azure.", chunk("c-work", WORK))
+    (row,) = result.matches
+    assert row.verdict == "partial" and "ix years" not in row.evidence[0].text
+
+
+@pytest.mark.parametrize(("req", "verdict"), [
+    ("3+ years building AI systems.", "partial"),
+    ("Building AI systems.", "strong"),  # asks for no years
+])
+def test_a_dropped_years_claim_caps_a_requirement_that_asks_for_years(
+    skills: Skills, req: str, verdict: str
+) -> None:
+    other = "He built and supported automation."
+    said = ["Six years of experience building AI agents on Azure.", other]
+    (row,) = run(skills, req, "shown", said, chunk("c-work", WORK)).matches
+    assert (row.verdict, [c.text for c in row.evidence]) == (verdict, [other])
+
+
+@pytest.mark.parametrize(("summary", "kept"), [
+    ("He has six years of automation work.", True),
+    ("He has six years of experience building AI agents.", False),
+])
+def test_the_summary_has_the_same_rule(skills: Skills, summary: str, kept: bool) -> None:
+    claim = "He built and supported automation."
+    result = run(skills, "Automation work.", "shown", claim, chunk("c-work", WORK), summary)
+    assert (summary in result.summary) == kept

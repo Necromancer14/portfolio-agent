@@ -118,6 +118,10 @@ class _Number:
 _IN_NAME = re.compile(r"\b[A-Z]+$")  # capitals right before a digit: part of a name
 _RANGE = re.compile(r"\s+(?:to|from)\s+|[-\u2013]", re.IGNORECASE)  # "3 minutes from 15"
 _CALENDAR_YEAR = re.compile(r"(?:19|20)\d\d")
+_MONTH_YEAR = re.compile(  # "Feb 2020", "February, 2020"
+    r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
+    r"(?:uary|ruary|ch|il|e|y|ust|t|tember|ober|ember)?\.?,?\s+((?:19|20)\d\d)\b"
+)
 
 
 def _with_unit(number: _Number, other: _Number) -> _Number:
@@ -186,12 +190,16 @@ def _grounded(number: _Number, available: Sequence[_Number]) -> bool:
 def check_numbers[C: ClaimLike](
     claims: Sequence[C], chunk_texts: Mapping[str, str]
 ) -> CheckResult[C]:
-    """Drop a claim if any of its numbers is missing from the chunks that claim cites."""
+    """Drop a claim if any of its numbers, or a month with its year, is missing from the chunks
+    that claim cites."""
     kept: list[C] = []
     dropped: list[Dropped[C]] = []
     for claim in claims:
         available = [n for cid in claim.chunk_ids for n in _numbers(chunk_texts.get(cid, ""))]
         missing = [n.shown for n in _numbers(claim.text) if not _grounded(n, available)]
+        cited = "\n".join(chunk_texts.get(cid, "") for cid in claim.chunk_ids)
+        dates = _MONTH_YEAR.findall(cited)
+        missing += [" ".join(d) for d in _MONTH_YEAR.findall(claim.text) if d not in dates]
         if missing:
             dropped.append(Dropped(claim, "numbers not in cited chunks: " + ", ".join(missing)))
         else:
@@ -398,6 +406,38 @@ def check_skills[C: ClaimLike](
                      if not asked & skills.uses.get(p, {}).keys()]
         if wrong:
             dropped.append(Dropped(claim, "not listed for that project: " + ", ".join(wrong)))
+        else:
+            kept.append(claim)
+    return CheckResult(kept, dropped)
+
+
+_AI_AGENTS = _re(r"\bagents?\b")
+_SENTENCES = re.compile(r"(?<=[.!?])\s+|\n")
+
+
+def check_years[C: ClaimLike](
+    claims: Sequence[C], chunk_texts: Mapping[str, str], skills: Skills
+) -> CheckResult[C]:
+    """Drop a claim that joins a number of years to a skill or to AI agents in one clause, unless
+    one sentence of its chunks joins both. Live, "six years of experience building AI agents on
+    Azure" cited "For six years I have ... Today that means agents"."""
+    def topics(text: str) -> set[str]:
+        return skills.skills_in(text) | ({"AI agents"} if _AI_AGENTS.search(text) else set())
+
+    kept: list[C] = []
+    dropped: list[Dropped[C]] = []
+    for claim in claims:
+        sources = [s for cid in claim.chunk_ids
+                   for s in _SENTENCES.split(chunk_texts.get(cid, ""))]
+        wrong = [
+            f"{n.shown} of {topic}"
+            for clause in _NEW_CLAUSE.split(claim.text)
+            for n in _numbers(clause) if n.key[-1] == "year"
+            for topic in sorted(topics(clause))
+            if not any(_grounded(n, _numbers(s)) and topic in topics(s) for s in sources)
+        ]
+        if wrong:
+            dropped.append(Dropped(claim, "years not stated for it: " + ", ".join(wrong)))
         else:
             kept.append(claim)
     return CheckResult(kept, dropped)

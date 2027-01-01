@@ -34,6 +34,7 @@ from app.guards.output import (
     check_limits,
     check_numbers,
     check_skills,
+    check_years,
     extract_numbers,
     missing_limits,
     third_person,
@@ -96,6 +97,14 @@ _NAME = re.compile(r"\b[A-Za-z]+[A-Z][A-Za-z]*\b")
 _TOOL = re.compile(r"[A-Za-z]*[A-Z][a-z]{2,}")
 _FIELDS = frozenset({"AI", "IT", "ML", "RPA", "LLM", "LLMs"})  # not tools: job titles show them
 _TRAINING = re.compile(r"\b(?:fine-?\s?tun|train)", re.IGNORECASE)  # using a model is not this
+# Asks for more than a listed skill shows, or names a known gap (voice, PII masking, ML). Plain
+# "Experience with RAG" does not.
+_PLAIN_EXPERIENCE = re.compile(r"^experience\s+with\b", re.IGNORECASE)
+_MORE_THAN_LISTED = re.compile(
+    r"\b(?:years?|production|experienced?|expert(?:ise)?|advanced|senior|lead(?:ing)?|fluent|native"
+    r"|voice|speech|pii|mask(?:ing)?|machine\s+learning|ml)\b",
+    re.IGNORECASE,
+)
 _DENIAL = re.compile(r"\b(?:not|no|never|without|gaps?)\b", re.IGNORECASE)
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 MIN_CLAIM_WORDS = 4
@@ -265,6 +274,19 @@ def _skill_source(req: str, skills: Skills) -> Claim | None:
     return None
 
 
+def _listed_skill(req: str, skills: Skills) -> Claim | None:
+    """For a gap: the skills list, when it has a skill the requirement names and that is all the
+    requirement asks."""
+    asked = _PLAIN_EXPERIENCE.sub("", req)
+    if any(p.search(asked) for p in (_MORE_THAN_LISTED, _TRAINING, KUBERNETES)):
+        return None
+    for skill in skills.known(req):
+        if cid := skills.listed.get(skill):
+            return Claim(text=f"Maaz lists {skill} among the tools he works with.",
+                         chunk_ids=[cid])
+    return None
+
+
 def _years_not_stated(req: str, claims: Sequence[Claim], texts: dict[str, str]) -> bool:
     """The requirement asks for years with a tool ("4+ years of UiPath and SQL"), and no cited
     line gives years for each tool it names."""
@@ -288,7 +310,8 @@ def _supported_part(
             return None
         part = Claim(text=f"{text}.", chunk_ids=claim.chunk_ids)
         named = check_names(check_numbers([part], texts).kept, req, texts).kept
-        if check_limits(check_skills(named, skills, req).kept).kept:
+        timed = check_years(named, texts, skills).kept
+        if check_limits(check_skills(timed, skills, req).kept).kept:
             return part
     return None
 
@@ -539,6 +562,8 @@ class JobMatchAgent:
             texts = {i: f"{unique[i].section_path}\n{unique[i].text}" for i in cited}
             ok = check_numbers([Claim(text=judged.summary.strip(), chunk_ids=cited)], texts)
             if ok.kept:
+                ok = check_years(ok.kept, texts, self._skills)
+            if ok.kept:
                 # by sentence: production work in one is not about Kubernetes in the next
                 ok = check_limits([Claim(text=s, chunk_ids=cited)
                                    for s in _SENTENCE_END.split(judged.summary.strip())])
@@ -604,10 +629,11 @@ class JobMatchAgent:
                 named = check_names(
                     [_with_named_source(c, req, texts) for c in grounded.kept], req, texts
                 )
-                linked = check_skills(named.kept, self._skills, req)
+                timed = check_years(named.kept, texts, self._skills)
+                linked = check_skills(timed.kept, self._skills, req)
                 limited = check_limits(linked.kept)
                 kept = limited.kept
-                failed = grounded.dropped + named.dropped + limited.dropped
+                failed = grounded.dropped + named.dropped + timed.dropped + limited.dropped
                 for d in cited.dropped + linked.dropped + failed:
                     dropped.append({"text": d.claim.text, "chunk_ids": d.claim.chunk_ids,
                                     "reason": d.reason})
@@ -624,6 +650,7 @@ class JobMatchAgent:
                 if verdict == "strong" and (
                     _basic_level(req, kept, texts)
                     or _years_not_stated(req, kept, texts)
+                    or (timed.dropped and _YEARS.search(req))
                     or KUBERNETES.search(req)
                     or (_PRODUCTION.search(req) and _only_workbay(kept, texts))
                 ):
@@ -633,7 +660,9 @@ class JobMatchAgent:
                 kept = with_limits(
                     [Claim(text=third_person(c.text), chunk_ids=c.chunk_ids) for c in kept]
                 )
-            if judge is not None and kept:
+            if not kept and (listed := _listed_skill(req, self._skills)):
+                kept, verdict, changed = [listed], "partial", True
+            if kept:
                 matches.append(RequirementMatch(requirement=req, verdict=verdict,
                                                 evidence=kept))
                 kept_all += kept
