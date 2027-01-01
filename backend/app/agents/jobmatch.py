@@ -16,10 +16,12 @@ from pydantic import BaseModel, Field, field_validator
 from app.agents.research import (
     Answer,
     Claim,
+    GroqInput,
     RetrieverLike,
     TraceEvent,
     answered_by,
     format_chunks,
+    read_groq_input,
     with_limits,
 )
 from app.budget import BudgetLike
@@ -52,6 +54,14 @@ PROFILE_QUERIES = (
     "Skills, tools, programming languages, certifications, education and languages spoken",
     "Known gaps: what Maaz has not built, shipped or worked on",
 )
+# Groq's free plan: one minute holds 8,000 tokens, and a request seems to count its input plus
+# its output cap. The extraction call is in the same minute as the judge call.
+GROQ_TOKENS_PER_MIN = 8000
+GROQ_REQUEST_TOKENS = 150  # the schema and message wrapping, measured at about 131
+# Judge output measured on gpt-oss-120b: 194 to 213 tokens per requirement, reasoning included
+# (1,918 for nine). The roomy cap is used when it fits, never less than the small one.
+GROQ_ROOMY_CAP = (800, 200)  # base, per requirement
+GROQ_SMALL_CAP = (600, 170)
 PROMPTS = Path(__file__).resolve().parents[1] / "prompts"
 EXTRACT_PROMPT_FILE = PROMPTS / "jobmatch_extract.md"
 JUDGE_PROMPT_FILE = PROMPTS / "jobmatch_judge.md"
@@ -314,6 +324,64 @@ def _norm(text: str) -> str:
     return " ".join(text.casefold().split())
 
 
+class TruncatedReply(RuntimeError):
+    """The model ran into its output cap. LangChain can repair cut JSON so that it parses, so
+    such a reply is never used; the visitor gets the model_unavailable error."""
+
+
+def groq_tokens(text: str) -> int:
+    """About how many tokens gpt-oss reads `text` as: 4.2 characters each in the measured judge
+    calls. Other scripts, such as Arabic, count one per character to be safe."""
+    plain = sum(ch.isascii() for ch in text)
+    return round(plain / 4.2) + len(text) - plain
+
+
+def judge_input(
+    reqs: Sequence[str],
+    found: dict[str, list[str]],
+    shared: Sequence[str],
+    chunks: dict[str, Chunk],
+) -> str:
+    """The judge's message with `chunks`. Only their ids are named."""
+    lines = [f"{i}. {r} (chunks: {', '.join(c for c in found[r] if c in chunks)})"
+             for i, r in enumerate(reqs, start=1)]
+    human = (f"Chunks:\n\n{format_chunks(list(chunks.values()))}\n\n"
+             f"Requirements ({len(lines)}, so return {len(lines)} matches):\n"
+             + "\n".join(lines))
+    if shared:
+        human += f"\n\nChunks to check for every requirement: {', '.join(shared)}"
+    return human
+
+
+def fit_groq(
+    reqs: Sequence[str],
+    found: dict[str, list[str]],
+    shared: Sequence[str],
+    history: Sequence[str],
+    chunks: dict[str, Chunk],
+    used: int,
+) -> tuple[dict[str, Chunk], int]:
+    """The chunks to send to Groq and the output cap. Always kept: `shared`, `history` and the
+    best chunk of each requirement, even when they are over the limit (Groq then decides). The
+    others are added back by rank while they fit. `used`: this minute's other tokens."""
+    keep = {*shared, *history, *(found[r][0] for r in reqs)}
+    room = GROQ_TOKENS_PER_MIN - GROQ_REQUEST_TOKENS - used
+    roomy, small = (base + each * len(reqs) for base, each in (GROQ_ROOMY_CAP, GROQ_SMALL_CAP))
+
+    def picked(ids: set[str]) -> dict[str, Chunk]:
+        return {cid: c for cid, c in chunks.items() if cid in ids}
+
+    def size(ids: set[str]) -> int:
+        return groq_tokens(judge_input(reqs, found, shared, picked(ids)))
+
+    for rank in range(1, max(len(found[r]) for r in reqs)):
+        for r in reqs:
+            more = keep | set(found[r][rank:rank + 1])
+            if more != keep and size(more) + roomy <= room:
+                keep = more
+    return picked(keep), max(small, min(roomy, room - size(keep)))
+
+
 def render(result: JobMatch) -> str:
     lines: list[str] = []
     if result.role_title:
@@ -364,20 +432,23 @@ class JobMatchAgent:
         return retrieval.chunks
 
     def _structured[T: BaseModel](
-        self, schema: type[T], system: str, human: str, node: str, trace: list[TraceEvent]
-    ) -> T | None:
-        """One structured model call. Budget is checked before (BudgetExceeded: no call) and
-        charged after. None when the reply does not parse."""
+        self, schema: type[T], system: str, human: HumanMessage, node: str,
+        trace: list[TraceEvent],
+    ) -> tuple[T | None, AIMessage | None]:
+        """One structured model call: the parsed reply, None when it does not parse, and the raw
+        one. Budget is checked before (BudgetExceeded: no call) and charged after. Raises
+        TruncatedReply when the output was cut off."""
         if self._budget is not None:
             self._budget.check()
         structured = self._model.with_structured_output(
             schema, include_raw=True, method="json_schema"
         ).with_config(run_name="model")
         start = time.perf_counter()
-        out = structured.invoke([SystemMessage(system), HumanMessage(human)])
+        out = structured.invoke([SystemMessage(system), human])
         latency_ms = round((time.perf_counter() - start) * 1000)
         raw = out.get("raw") if isinstance(out, dict) else None
-        usage = raw.usage_metadata if isinstance(raw, AIMessage) else None
+        raw = raw if isinstance(raw, AIMessage) else None
+        usage = raw.usage_metadata if raw is not None else None
         tokens_in = usage["input_tokens"] if usage else 0
         tokens_out = usage["output_tokens"] if usage else 0
         if self._budget is not None:
@@ -389,15 +460,18 @@ class JobMatchAgent:
                  "latency_ms": latency_ms, **answered_by(raw)},
             )
         )
+        # Groq's and Gemini's names for it
+        if raw and raw.response_metadata.get("finish_reason") in ("length", "MAX_TOKENS"):
+            raise TruncatedReply(f"the {node} reply was cut off")
         parsed = out.get("parsed") if isinstance(out, dict) else None
-        return parsed if isinstance(parsed, schema) else None
+        return parsed if isinstance(parsed, schema) else None, raw
 
     def run(self, jd: str) -> JobMatchReply:
         """Raises BudgetExceeded, before the call concerned, when today's budget is used up."""
         trace: list[TraceEvent] = []
-        extracted = self._structured(
-            Extraction, self._extract_system, f"Job description:\n\n{cut_words(jd)}",
-            "extract", trace,
+        extracted, _ = self._structured(
+            Extraction, self._extract_system,
+            HumanMessage(f"Job description:\n\n{cut_words(jd)}"), "extract", trace,
         )
         if extracted is None or not extracted.requirements:
             empty = JobMatch(role_title=None, matches=[], summary="")
@@ -409,6 +483,7 @@ class JobMatchAgent:
 
         start = time.perf_counter()
         found: dict[str, list[Chunk]] = {}
+        dated: list[str] = []  # the work history, when a requirement states years
         for req in reqs:
             retrieval: Retrieval = RunnableLambda(
                 self._retriever.retrieve, name="retrieve"
@@ -416,6 +491,7 @@ class JobMatchAgent:
             found[req] = retrieval.chunks[:CHUNKS_PER_REQUIREMENT]
             if found[req] and _YEARS.search(req):
                 history = self._fixed_search(HISTORY_QUERY)[:CHUNKS_PER_REQUIREMENT]
+                dated = [c.id for c in history[:1]]
                 have = {c.id for c in found[req]}
                 found[req] = found[req] + [c for c in history if c.id not in have]
         with_chunks = [r for r in reqs if found[r]]
@@ -437,29 +513,34 @@ class JobMatchAgent:
         )
 
         judged: Judgement | None = None
+        ids = {r: [c.id for c in found[r]] for r in reqs}
         if with_chunks:
-            lines = [f"{i}. {r} (chunks: {', '.join(c.id for c in found[r])})"
-                     for i, r in enumerate(with_chunks, start=1)]
-            human = (f"Chunks:\n\n{format_chunks(list(unique.values()))}\n\n"
-                     f"Requirements ({len(lines)}, so return {len(lines)} matches):\n"
-                     + "\n".join(lines))
-            if shared:
-                human += f"\n\nChunks to check for every requirement: {', '.join(shared)}"
-            judged = self._structured(Judgement, self._judge_system, human, "judge", trace)
+            used = sum(e.data["tokens_in"] + e.data["tokens_out"]
+                       for e in trace if e.kind == "model")
+            fitted, cap = fit_groq(with_chunks, ids, shared, dated, unique,
+                                   used + groq_tokens(self._judge_system))
+            human = GroqInput(
+                content=judge_input(with_chunks, ids, shared, unique),
+                groq_text=judge_input(with_chunks, ids, shared, fitted),
+                groq_max_tokens=cap,
+            )
+            judged, raw = self._structured(Judgement, self._judge_system, human, "judge", trace)
+            if read_groq_input(raw):  # from here on, only what was sent can be cited
+                unique = fitted
 
         matches, kept_claims, dropped, changed = self._verdicts(
             reqs, with_chunks, judged, unique,
-            {r: [c.id for c in found[r]] + shared for r in reqs},
+            {r: [i for i in ids[r] if i in unique] + shared for r in reqs},
         )
         summary = fallback_summary(matches)
         # The judge wrote its summary for its own findings: not used when a check changed one.
         if judged is not None and not changed and judged.summary.strip() and kept_claims:
-            ids = sorted({cid for c in kept_claims for cid in c.chunk_ids if cid in unique})
-            texts = {i: f"{unique[i].section_path}\n{unique[i].text}" for i in ids}
-            ok = check_numbers([Claim(text=judged.summary.strip(), chunk_ids=ids)], texts)
+            cited = sorted({cid for c in kept_claims for cid in c.chunk_ids if cid in unique})
+            texts = {i: f"{unique[i].section_path}\n{unique[i].text}" for i in cited}
+            ok = check_numbers([Claim(text=judged.summary.strip(), chunk_ids=cited)], texts)
             if ok.kept:
                 # by sentence: production work in one is not about Kubernetes in the next
-                ok = check_limits([Claim(text=s, chunk_ids=ids)
+                ok = check_limits([Claim(text=s, chunk_ids=cited)
                                    for s in _SENTENCE_END.split(judged.summary.strip())])
             if ok.kept and not ok.dropped:
                 ok = check_skills(ok.kept, self._skills)

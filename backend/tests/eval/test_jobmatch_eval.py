@@ -40,6 +40,7 @@ from app.agents.research import langsmith_tracing
 from app.api.chat import provider_status
 from app.config import Settings
 from app.retrieval.fuse import Retriever
+from app.retrieval.names import load_names
 from app.retrieval.vectors import GeminiEmbedder
 from tests.conftest import eval_settings
 from tests.eval.groq_pacing import ModelFactory, eval_chat_model
@@ -87,7 +88,10 @@ class Harness:
         # The production retriever settings (top chunks, threshold); the agent keeps 2 each.
         retriever = Retriever(con, embedder, max_chunks=settings.max_chunks)
         self.model = RetryingModel(model_for(4096, 60))
-        self.agent = JobMatchAgent(retriever, cast(BaseChatModel, self.model))
+        # with the skills list, as the live app has it
+        self.agent = JobMatchAgent(
+            retriever, cast(BaseChatModel, self.model), skills=load_names(con).skills
+        )
         self.runs: dict[str, Run] = {}
         self.errors: dict[str, str] = {}
 

@@ -27,7 +27,7 @@ from langchain_core.runnables import Runnable, RunnableLambda
 from langchain_core.tracers.context import tracing_v2_enabled
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_groq import ChatGroq
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import Engine, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
@@ -344,10 +344,24 @@ def is_groq_bad_output(exc: groq.BadRequestError) -> bool:
     return isinstance(error, dict) and error.get("code") in GROQ_BAD_OUTPUT_CODES
 
 
+class GroqInput(HumanMessage):
+    """A message with a shorter version for Groq's free plan. Only GroqChatModel reads that one;
+    any other model gets `content`. Both fields are left out when the message is serialised."""
+
+    groq_text: str = Field(exclude=True)
+    groq_max_tokens: int = Field(exclude=True)
+
+
+def read_groq_input(reply: object) -> bool:
+    """Whether the model that wrote `reply` was sent the shorter version."""
+    return isinstance(reply, AIMessage) and bool(reply.response_metadata.get("groq_input"))
+
+
 class GroqChatModel(ChatGroq):
-    """ChatGroq that asks once more when Groq rejects the model's own output. Nothing else is
-    retried: a 429 or "too large" goes straight to the friendly error. Groq reports no usage
-    for the rejected try, so the budget is charged for the second one only."""
+    """ChatGroq that sends the short version of a GroqInput, and asks once more when Groq
+    rejects the model's own output. Nothing else is retried: a 429 or "too large" goes straight
+    to the friendly error. Groq reports no usage for the rejected try, so the budget is charged
+    for the second one only."""
 
     def _generate(
         self,
@@ -356,6 +370,13 @@ class GroqChatModel(ChatGroq):
         run_manager: CallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> ChatResult:
+        last = messages[-1]
+        if isinstance(last, GroqInput):
+            cap = min(last.groq_max_tokens, self.max_tokens or last.groq_max_tokens)
+            short = [*messages[:-1], HumanMessage(last.groq_text)]
+            result = self._generate(short, stop, run_manager, **{**kwargs, "max_tokens": cap})
+            result.generations[0].message.response_metadata["groq_input"] = True
+            return result
         try:
             return super()._generate(messages, stop, run_manager, **kwargs)
         except groq.BadRequestError as exc:
