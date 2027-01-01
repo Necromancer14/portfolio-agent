@@ -406,14 +406,14 @@ def chat_model(
 
 
 def outage_status(exc: BaseException) -> int | str | None:
-    """The status of a 5xx, or the class name of a timeout or failed connection; None for
-    anything else. Never a 4xx: that is our request, key or quota. google-genai uses httpx or
-    its fork httpx2, so those classes are matched by name."""
+    """The status of a 5xx or a 429 (Gemini's free limit is used up), or the class name of a
+    timeout or failed connection; None for anything else. No other 4xx: those are our request or
+    key. google-genai uses httpx or its fork httpx2, so those classes are matched by name."""
     from app.api.chat import provider_status  # lazy: chat imports this module
 
     status = provider_status(exc)
     if status is not None:
-        return status if status >= 500 else None
+        return status if status >= 500 or status == 429 else None
     current: BaseException | None = exc
     seen: set[int] = set()
     while current is not None and id(current) not in seen:

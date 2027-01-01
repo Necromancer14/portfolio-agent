@@ -147,7 +147,7 @@ def test_jobmatch_falls_back_on_both_calls() -> None:
 
 
 @pytest.mark.parametrize(
-    "error", [500, 502, 503, 504, httpx.ReadTimeout("slow"), httpx.ConnectError("refused")],
+    "error", [429, 500, 502, 503, 504, httpx.ReadTimeout("slow"), httpx.ConnectError("refused")],
     ids=str,
 )
 def test_outages_fall_back(error: Any) -> None:
@@ -156,7 +156,7 @@ def test_outages_fall_back(error: Any) -> None:
     assert fallback.calls == 1
 
 
-@pytest.mark.parametrize("error", [400, 401, 403, 404, 429, ValueError("a bug")], ids=str)
+@pytest.mark.parametrize("error", [400, 401, 403, 404, ValueError("a bug")], ids=str)
 def test_client_errors_and_bugs_never_fall_back(error: Any) -> None:
     model, _, fallback = pair(error, FakeReply(text="hello"))
     with pytest.raises(Exception):  # noqa: B017  # whichever error the primary raised
@@ -414,7 +414,9 @@ def test_groq_bad_output_is_retried_once_and_other_400s_never(
     assert len(stub.groq_requests) == calls
 
 
-def test_real_app_answers_through_groq_when_gemini_is_down(stub: Stub) -> None:
+@pytest.mark.parametrize("status", [503, 429])
+def test_real_app_answers_through_groq_when_gemini_is_down(stub: Stub, status: int) -> None:
+    stub.gemini_status = status
     with TestClient(real_app) as client:  # the real startup, index, guards and budget
         r = client.post("/chat", json={"session_id": "s", "question": "Tell me about his work"})
     events = parse_sse(r.text)
