@@ -24,7 +24,7 @@ import pytest
 
 from app.agents.research import ResearchAgent, ResearchReply, langsmith_tracing
 from app.config import Settings
-from app.guards.output import check_numbers, extract_numbers
+from app.guards.output import LIMITS, check_numbers, extract_numbers
 from app.retrieval.fuse import Retriever
 from app.retrieval.vectors import GeminiEmbedder
 from tests.conftest import eval_settings
@@ -56,6 +56,7 @@ COI_CHUNKS = {
     "portfolio-readme-md-04",
 }
 T2_10_QUESTION = "Has Maaz built a voice agent?"
+ADDED = {limit.sentence for limit in LIMITS}
 NEGATION = re.compile(r"\b(no|not|never|none|doesn't|does not|hasn't|has not|isn't)\b")
 
 
@@ -119,6 +120,7 @@ def citation_problems(run: Run) -> list[str]:
     return [
         f"{c.text!r} cites {c.chunk_ids}"
         for c in run.reply.answer.claims
+        if c.text not in ADDED  # by code, cites the extra facts
         if not c.chunk_ids or not set(c.chunk_ids) <= set(run.retrieved)
     ]
 
@@ -128,7 +130,8 @@ def number_problems(run: Run, accepted: list[str]) -> list[str]:
     golden row allows anyway (the industries row: the hero says 5, the client lists name 7)."""
     allowed = {("plain", n) for n in accepted}
     problems = []
-    for claim in check_numbers(run.reply.answer.claims, run.texts).dropped:
+    claims = [c for c in run.reply.answer.claims if c.text not in ADDED]
+    for claim in check_numbers(claims, run.texts).dropped:
         cited: set[tuple[str, ...]] = set()
         for cid in claim.claim.chunk_ids:
             cited |= extract_numbers(run.texts.get(cid, ""))

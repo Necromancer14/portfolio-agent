@@ -16,6 +16,7 @@ from app.agents.research import (
     MAX_FOLLOW_UPS,
     Answer,
     AnswerCache,
+    Claim,
     ResearchAgent,
     build_messages,
     gemini_chat_model,
@@ -23,8 +24,10 @@ from app.agents.research import (
     langsmith_tracing,
     normalise_question,
     system_prompt,
+    with_limits,
 )
 from app.config import load_settings
+from app.guards.output import K8S_LIMIT, WORKBAY_LIMIT
 from app.retrieval.chunk import Chunk
 from tests.fakes import FakeChatModel, FakeReply, FakeRetriever
 
@@ -331,3 +334,73 @@ def test_index_version_is_a_hash_of_the_index_metadata() -> None:
     assert a == same
     assert a != other
     assert len(a) == 64
+
+
+def test_a_bare_kubernetes_skill_gets_the_limit() -> None:
+    skills = make_chunk("s-00", "Terraform, Kubernetes (AKS), Helm, Docker.")
+    agent, _ = agent_with(
+        answer_json([("Maaz works with Terraform and Kubernetes.", ["s-00"])]), chunks=[skills]
+    )
+    claims = agent.ask("What are his skills?").answer.claims
+    assert [c.chunk_ids for c in claims] == [["s-00"], ["extra-extra-md-00"]]
+    assert "does not run on Kubernetes" in claims[1].text
+
+
+def test_an_answer_that_only_says_too_much_becomes_the_limit() -> None:
+    chunk = make_chunk("w-00", "Workbay is my own platform. Not deployed.")
+    agent, _ = agent_with(
+        answer_json([("Workbay runs in production.", ["w-00"])]), chunks=[chunk]
+    )
+    answer = agent.ask("Is Workbay in production?").answer
+    assert answer.status == "answered"
+    assert [c.text for c in answer.claims] == [WORKBAY_LIMIT]
+
+
+@pytest.mark.parametrize(
+    ("question", "section"),
+    [
+        ("is he certified?", "Certifications"),
+        ("Where did he study?", "Education"),
+        ("What is his current job title?", "Experience"),
+        ("How does the certificate of insurance agent work?", ""),
+        ("Where is the TELUS case study?", ""),
+        ("What did Maaz build at TELUS?", ""),
+    ],
+)
+def test_a_vague_question_is_searched_with_its_section(question: str, section: str) -> None:
+    retriever = FakeRetriever([])
+    ResearchAgent(retriever=retriever, model=FakeChatModel(script=[])).ask(question)
+    searched = retriever.calls[0].removeprefix(question)
+    assert section in searched
+    assert bool(searched) == bool(section)
+
+
+def test_dropped_claims_leave_the_limit_as_the_answer() -> None:
+    said = Claim(text=f"{K8S_LIMIT} It has high availability.", chunk_ids=["a-00"])
+    assert [c.text for c in with_limits([], [said])] == [K8S_LIMIT]
+
+
+def ask_about_workbay(question: str, text: str, ids: list[str]) -> Answer:
+    chunks = [
+        make_chunk("w-00", "Workbay is my own platform. It has a public demo at "
+                           "https://workbay-demo.pages.dev. The full platform is not deployed."),
+        make_chunk("w-01", "Two agents work today in Workbay."),
+    ]
+    said = Answer(status="answered", claims=[Claim(text=text, chunk_ids=ids)], follow_ups=[])
+    model = FakeChatModel(script=[FakeReply(text=said.model_dump_json())])
+    return ResearchAgent(retriever=FakeRetriever(chunks), model=model).ask(question).answer
+
+
+def test_a_question_about_trying_workbay_gets_the_demo_address() -> None:
+    text = "Workbay is his own project with a demo, and it is not fully deployed."
+    asked = ask_about_workbay("Can I try the Workbay invoice agent?", text, ["w-00"])
+    assert [c.text for c in asked.claims] == [
+        text, "The demo is at https://workbay-demo.pages.dev."]
+    assert len(ask_about_workbay("Who made Workbay?", text, ["w-00"]).claims) == 1
+
+
+def test_a_count_in_words_gets_the_chunk_that_has_it() -> None:
+    claims = ask_about_workbay("What is Workbay?", "Workbay has two working agents.", ["w-00"])
+    assert claims.claims[0].chunk_ids == ["w-00", "w-01"]
+    wrong = ask_about_workbay("What is Workbay?", "Workbay has six working agents.", ["w-00"])
+    assert wrong.status == "abstained"

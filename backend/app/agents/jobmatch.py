@@ -20,9 +20,21 @@ from app.agents.research import (
     TraceEvent,
     answered_by,
     format_chunks,
+    with_limits,
 )
 from app.budget import BudgetLike
-from app.guards.output import CheckResult, Dropped, check_citations, check_numbers
+from app.guards.output import (
+    KUBERNETES,
+    WORKBAY,
+    CheckResult,
+    Dropped,
+    check_citations,
+    check_limits,
+    check_numbers,
+    extract_numbers,
+    missing_limits,
+    third_person,
+)
 from app.retrieval.chunk import Chunk
 from app.retrieval.fuse import Retrieval
 
@@ -31,6 +43,12 @@ MAX_REQUIREMENTS = 12
 CHUNKS_PER_REQUIREMENT = 2
 # "4+ years of X" also needs the dated roles, which its own search often ranks too low.
 HISTORY_QUERY = "Work history: job titles, companies and dates of each role"
+# Searched once per agent and offered for every requirement: its own search can miss
+# the certificate, the spoken language or the known gap that decides it.
+PROFILE_QUERIES = (
+    "Skills, tools, programming languages, certifications, education and languages spoken",
+    "Known gaps: what Maaz has not built, shipped or worked on",
+)
 PROMPTS = Path(__file__).resolve().parents[1] / "prompts"
 EXTRACT_PROMPT_FILE = PROMPTS / "jobmatch_extract.md"
 JUDGE_PROMPT_FILE = PROMPTS / "jobmatch_judge.md"
@@ -61,14 +79,25 @@ _CLAUSE = re.compile(
 _OPENS_CLAUSE = re.compile(r"(?:while|though|although)\b", re.IGNORECASE)
 # A name in a requirement: UiPath, LangGraph, SQL, AWS (a capital after the first letter).
 _NAME = re.compile(r"\b[A-Za-z]+[A-Z][A-Za-z]*\b")
+# The tools among them (UiPath, REFramework), without plurals such as LLMs.
+_TOOL = re.compile(r"[A-Za-z]*[A-Z][a-z]{2,}")
+_FIELDS = frozenset({"AI", "IT", "ML", "RPA", "LLM", "LLMs"})  # not tools: job titles show them
+_TRAINING = re.compile(r"\b(?:fine-?\s?tun|train)", re.IGNORECASE)  # using a model is not this
+_DENIAL = re.compile(r"\b(?:not|no|never|without|gaps?)\b", re.IGNORECASE)
 MIN_CLAIM_WORDS = 4
+# Headings of the Workbay sections on the site and in the README; the text may not name it.
+_WORKBAY_SECTION = re.compile(r"workbay|my own agent platform|private project", re.IGNORECASE)
+_PRODUCTION = re.compile(r"\bproduction\b", re.IGNORECASE)
 UNCHECKED_TEXT = "The cited source shows related work, but the details could not be confirmed."
 GAP_TEXT = "No evidence found in the public content."
 
 
+Verdict = Literal["strong", "partial", "gap"]
+
+
 class RequirementMatch(BaseModel):
     requirement: str
-    verdict: Literal["strong", "partial", "gap"]
+    verdict: Verdict
     evidence: list[Claim]  # empty when verdict is "gap"
 
 
@@ -102,8 +131,22 @@ class Extraction(BaseModel):
         return out[:MAX_REQUIREMENTS]
 
 
+class Part(BaseModel):
+    asked: str  # one thing the requirement asks for
+    level: Literal["shown", "close", "missing"]
+
+
+class JudgedMatch(BaseModel):
+    """What the judge returns. Code turns the parts into the verdict, so the same findings
+    always give the same verdict."""
+
+    requirement: str
+    evidence: list[Claim]
+    parts: list[Part]
+
+
 class Judgement(BaseModel):
-    matches: list[RequirementMatch]
+    matches: list[JudgedMatch]
     summary: str
 
 
@@ -170,15 +213,39 @@ def check_names(claims: Sequence[Claim], req: str, texts: dict[str, str]) -> Che
     return CheckResult(kept, dropped)
 
 
+def _with_named_source(claim: Claim, req: str, texts: dict[str, str]) -> Claim:
+    """The claim, citing one more chunk we sent when that one has the name the cited ones lack:
+    "lists RAG in his skills" cited only the project. Not with a number in the claim: "UiPath
+    from 2020" needs the dates and the name in the same place."""
+    if not check_names([claim], req, texts).dropped or extract_numbers(claim.text):
+        return claim
+    for cid in texts:
+        more = Claim(text=claim.text, chunk_ids=[*claim.chunk_ids, cid])
+        if check_names([more], req, texts).kept:
+            return more
+    return claim
+
+
 def _named_source(req: str, ids: Sequence[str], texts: dict[str, str]) -> Claim | None:
     """A claim the code can make itself: a chunk found for the requirement names what it asks,
     in a line that does not say he has not done it."""
     for name in _NAME.findall(req):
         for cid in ids:
             lines = texts.get(cid, "").split("\n")
-            if any(_has_word(ln, name) and not _has_word(ln, "not") for ln in lines):
+            if any(_has_word(ln, name) and not _DENIAL.search(ln) for ln in lines):
                 return Claim(text=f"The cited source mentions {name}.", chunk_ids=[cid])
     return None
+
+
+def _years_not_stated(req: str, claims: Sequence[Claim], texts: dict[str, str]) -> bool:
+    """The requirement asks for years with a tool ("4+ years of UiPath and SQL"), and no cited
+    line gives years for each tool it names."""
+    tools = set(_NAME.findall(req)) - _FIELDS
+    if not _YEARS.search(req) or not tools:
+        return False
+    lines = [ln for c in claims for i in c.chunk_ids for ln in texts.get(i, "").split("\n")
+             if _YEARS.search(ln)]
+    return not all(any(_has_word(ln, t) for ln in lines) for t in tools)
 
 
 def _supported_part(claim: Claim, req: str, texts: dict[str, str]) -> Claim | None:
@@ -190,9 +257,36 @@ def _supported_part(claim: Claim, req: str, texts: dict[str, str]) -> Claim | No
         if len(text.split()) < MIN_CLAIM_WORDS:
             return None
         part = Claim(text=f"{text}.", chunk_ids=claim.chunk_ids)
-        if check_names(check_numbers([part], texts).kept, req, texts).kept:
+        if check_limits(check_names(check_numbers([part], texts).kept, req, texts).kept).kept:
             return part
     return None
+
+
+def verdict_for(parts: Sequence[Part]) -> Verdict:
+    levels = {p.level for p in parts}
+    if levels == {"shown"}:
+        return "strong"
+    return "gap" if levels <= {"missing"} else "partial"
+
+
+def _basic_level(req: str, claims: Sequence[Claim], texts: dict[str, str]) -> bool:
+    """A cited chunk rates something the requirement names as basic: "Arabic (basic, learning)"."""
+    if _has_word(req, "basic") or _has_word(req, "or"):
+        return False
+    cited = "\n".join(texts[cid] for c in claims for cid in c.chunk_ids)
+    return any(re.search(rf"\b{word}\s*\(basic\b", cited, re.IGNORECASE)
+               for word in re.findall(r"[^\W\d_]+", req))
+
+
+def _only_workbay(claims: Sequence[Claim], texts: dict[str, str]) -> bool:
+    """All the evidence is Workbay: his own project, so never proof of production experience."""
+    def section(cid: str) -> str:
+        return texts[cid].split("\n", 1)[0]
+
+    return all(
+        WORKBAY.search(c.text) or all(_WORKBAY_SECTION.search(section(i)) for i in c.chunk_ids)
+        for c in claims
+    )
 
 
 def _norm(text: str) -> str:
@@ -215,8 +309,8 @@ def render(result: JobMatch) -> str:
 def fallback_summary(matches: Sequence[RequirementMatch]) -> str:
     count = {v: sum(m.verdict == v for m in matches) for v in ("strong", "partial", "gap")}
     return (
-        f"Of {len(matches)} requirements, {count['strong']} are a strong match, "
-        f"{count['partial']} partial and {count['gap']} a gap."
+        f"Requirements checked: {len(matches)}. Strong matches: {count['strong']}, "
+        f"partial matches: {count['partial']}, gaps: {count['gap']}."
     )
 
 
@@ -232,8 +326,19 @@ class JobMatchAgent:
         self._retriever = retriever
         self._model = model
         self._budget = budget
+        self._fixed: dict[str, list[Chunk]] = {}  # results of the queries that never change
         self._extract_system = extract_system or EXTRACT_PROMPT_FILE.read_text(encoding="utf-8")
         self._judge_system = judge_system or JUDGE_PROMPT_FILE.read_text(encoding="utf-8")
+
+    def _fixed_search(self, query: str) -> list[Chunk]:
+        """Same query and index, same result: only the first job description pays for it. A
+        keyword-only result is a stopgap while embeddings are down, so it is not kept."""
+        if query in self._fixed:
+            return self._fixed[query]
+        retrieval = self._retriever.retrieve(query)
+        if not retrieval.keyword_only:
+            self._fixed[query] = retrieval.chunks
+        return retrieval.chunks
 
     def _structured[T: BaseModel](
         self, schema: type[T], system: str, human: str, node: str, trace: list[TraceEvent]
@@ -281,24 +386,24 @@ class JobMatchAgent:
 
         start = time.perf_counter()
         found: dict[str, list[Chunk]] = {}
-        history: list[Chunk] | None = None  # searched once, only when a requirement names years
         for req in reqs:
             retrieval: Retrieval = RunnableLambda(
                 self._retriever.retrieve, name="retrieve"
             ).invoke(req)
             found[req] = retrieval.chunks[:CHUNKS_PER_REQUIREMENT]
             if found[req] and _YEARS.search(req):
-                if history is None:
-                    history = self._retriever.retrieve(HISTORY_QUERY).chunks[
-                        :CHUNKS_PER_REQUIREMENT
-                    ]
+                history = self._fixed_search(HISTORY_QUERY)[:CHUNKS_PER_REQUIREMENT]
                 have = {c.id for c in found[req]}
                 found[req] = found[req] + [c for c in history if c.id not in have]
+        with_chunks = [r for r in reqs if found[r]]
+        profile = [
+            c for q in PROFILE_QUERIES for c in self._fixed_search(q)[:1]
+        ] if with_chunks else []
         unique: dict[str, Chunk] = {}
-        for chunks in found.values():
+        for chunks in [*found.values(), profile]:
             for c in chunks:
                 unique.setdefault(c.id, without_plans(c))
-        with_chunks = [r for r in reqs if found[r]]
+        shared = list(dict.fromkeys(c.id for c in profile))
         trace.append(
             TraceEvent(
                 "retrieve",
@@ -315,20 +420,29 @@ class JobMatchAgent:
             human = (f"Chunks:\n\n{format_chunks(list(unique.values()))}\n\n"
                      f"Requirements ({len(lines)}, so return {len(lines)} matches):\n"
                      + "\n".join(lines))
+            if shared:
+                human += f"\n\nChunks to check for every requirement: {', '.join(shared)}"
             judged = self._structured(Judgement, self._judge_system, human, "judge", trace)
 
-        matches, kept_claims, dropped = self._verdicts(
-            reqs, with_chunks, judged, unique, {r: [c.id for c in found[r]] for r in reqs}
+        matches, kept_claims, dropped, changed = self._verdicts(
+            reqs, with_chunks, judged, unique,
+            {r: [c.id for c in found[r]] + shared for r in reqs},
         )
         summary = fallback_summary(matches)
-        if judged is not None and judged.summary.strip() and kept_claims:
-            ids = sorted({cid for c in kept_claims for cid in c.chunk_ids})
+        # The judge wrote its summary for its own findings: not used when a check changed one.
+        if judged is not None and not changed and judged.summary.strip() and kept_claims:
+            ids = sorted({cid for c in kept_claims for cid in c.chunk_ids if cid in unique})
             texts = {i: f"{unique[i].section_path}\n{unique[i].text}" for i in ids}
             ok = check_numbers([Claim(text=judged.summary.strip(), chunk_ids=ids)], texts)
             if ok.kept:
-                summary = judged.summary.strip()
+                ok = check_limits(ok.kept)
+            if ok.kept:
+                summary = third_person(judged.summary.strip())
             else:
                 dropped.append({"text": judged.summary, "reason": ok.dropped[0].reason})
+        shown = [t for m in matches for t in (m.requirement, *(c.text for c in m.evidence))]
+        # a gap row has no evidence to say it
+        summary = " ".join([summary, *missing_limits(" ".join([*shown, summary]))])
         trace.append(
             TraceEvent(
                 "check",
@@ -347,11 +461,12 @@ class JobMatchAgent:
         judged: Judgement | None,
         chunks: dict[str, Chunk],
         found: dict[str, list[str]],
-    ) -> tuple[list[RequirementMatch], list[Claim], list[dict[str, object]]]:
+    ) -> tuple[list[RequirementMatch], list[Claim], list[dict[str, object]], bool]:
         """One match per requirement, in order. A requirement that was not sent, that the judge
         skipped, or whose evidence cites nothing we sent is a gap. When the number and name
         checks drop all the evidence, the supported part of a claim is kept ("lists UiPath, but
-        the 4+ years are not stated"), or a neutral claim, and the verdict is at most partial."""
+        the 4+ years are not stated"), or a neutral claim, and the verdict is at most partial. A
+        basic level is at most partial too. The last value says if a check changed a verdict."""
         theirs = judged.matches if judged is not None else []
         by_text = {_norm(m.requirement): m for m in theirs}
         by_position = dict(zip(sent, theirs, strict=False)) if len(theirs) == len(sent) else {}
@@ -359,16 +474,31 @@ class JobMatchAgent:
         matches: list[RequirementMatch] = []
         kept_all: list[Claim] = []
         dropped: list[dict[str, object]] = []
+        changed = False
         for req in reqs:
             judge = by_text.get(_norm(req)) or by_position.get(req) if req in sent else None
             kept: list[Claim] = []
-            verdict = judge.verdict if judge is not None else "gap"
-            if judge is not None and judge.verdict != "gap":
+            verdict = verdict_for(judge.parts) if judge is not None else "gap"
+            tools = "" if _TRAINING.search(req) else " ".join(
+                t for t in _NAME.findall(req) if _TOOL.fullmatch(t)
+            )
+            source = _named_source(tools, found.get(req, []), texts) if verdict == "gap" else None
+            if judge is not None and source is not None:
+                # a tool he has used is never a gap: "define REFramework standards"
+                matches.append(RequirementMatch(requirement=req, verdict="partial",
+                                                evidence=[source]))
+                kept_all.append(source)
+                changed = True
+                continue
+            if judge is not None and verdict != "gap":
                 cited = check_citations(_known_sources(judge.evidence, texts), texts.keys())
                 grounded = check_numbers(cited.kept, texts)
-                named = check_names(grounded.kept, req, texts)
-                kept = named.kept
-                failed = grounded.dropped + named.dropped
+                named = check_names(
+                    [_with_named_source(c, req, texts) for c in grounded.kept], req, texts
+                )
+                limited = check_limits(named.kept)
+                kept = limited.kept
+                failed = grounded.dropped + named.dropped + limited.dropped
                 for d in cited.dropped + failed:
                     dropped.append({"text": d.claim.text, "chunk_ids": d.claim.chunk_ids,
                                     "reason": d.reason})
@@ -380,10 +510,24 @@ class JobMatchAgent:
                     if not kept and _YEARS.search(req):  # it repeated the employer's years
                         kept = [Claim(text=UNCHECKED_TEXT, chunk_ids=failed[0].claim.chunk_ids)]
                     verdict = "partial"
+                if verdict == "strong" and (
+                    _basic_level(req, kept, texts)
+                    or _years_not_stated(req, kept, texts)
+                    or KUBERNETES.search(req)
+                    or (_PRODUCTION.search(req) and _only_workbay(kept, texts))
+                ):
+                    verdict = "partial"
+                if KUBERNETES.search(req) and _PRODUCTION.search(req):  # never done
+                    kept = []
+                kept = with_limits(
+                    [Claim(text=third_person(c.text), chunk_ids=c.chunk_ids) for c in kept]
+                )
             if judge is not None and kept:
                 matches.append(RequirementMatch(requirement=req, verdict=verdict,
                                                 evidence=kept))
                 kept_all += kept
             else:
-                matches.append(RequirementMatch(requirement=req, verdict="gap", evidence=[]))
-        return matches, kept_all, dropped
+                verdict = "gap"
+                matches.append(RequirementMatch(requirement=req, verdict=verdict, evidence=[]))
+            changed |= judge is not None and verdict != verdict_for(judge.parts)
+        return matches, kept_all, dropped, changed

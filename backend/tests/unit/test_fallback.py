@@ -133,7 +133,7 @@ def test_t11_1_fallback_answers_and_the_trace_names_it() -> None:
 
 def test_jobmatch_falls_back_on_both_calls() -> None:
     extraction = FakeReply(text=json.dumps({"role_title": "Dev", "requirements": ["Routing"]}))
-    match = {"requirement": "Routing", "verdict": "strong",
+    match = {"requirement": "Routing", "parts": [{"asked": "Routing", "level": "shown"}],
              "evidence": [{"text": CLAIM, "chunk_ids": ["t-00"]}]}
     judged = FakeReply(text=json.dumps({"matches": [match], "summary": "A fit."}))
     model, _, fallback = pair(503, extraction, judged)

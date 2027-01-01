@@ -13,6 +13,7 @@ from app.agents.jobmatch import (
     HISTORY_QUERY,
     MAX_JD_WORDS,
     MAX_REQUIREMENTS,
+    PROFILE_QUERIES,
     UNCHECKED_TEXT,
     Extraction,
     JobMatchAgent,
@@ -20,6 +21,7 @@ from app.agents.jobmatch import (
     without_plans,
 )
 from app.budget import BudgetExceeded
+from app.guards.output import WORKBAY_LIMIT
 from app.retrieval.chunk import Chunk
 from app.retrieval.fuse import Retrieval
 from tests.fakes import FakeChatModel, FakeReply
@@ -51,8 +53,10 @@ def extraction(reqs: list[str], title: str | None = "AI Engineer") -> FakeReply:
 
 
 def match(req: str, verdict: str, *claims: tuple[str, list[str]]) -> dict[str, Any]:
+    """A judge row whose one part gives `verdict`."""
     evidence = [{"text": t, "chunk_ids": ids} for t, ids in claims]
-    return {"requirement": req, "verdict": verdict, "evidence": evidence}
+    level = {"strong": "shown", "partial": "close", "gap": "missing"}[verdict]
+    return {"requirement": req, "evidence": evidence, "parts": [{"asked": req, "level": level}]}
 
 
 def judged(matches: list[dict[str, Any]], summary: str = "A good fit.") -> FakeReply:
@@ -444,3 +448,180 @@ def test_one_unknown_source_does_not_drop_a_claim_with_a_valid_one() -> None:
     assert (good.verdict, good.evidence[0].chunk_ids) == ("strong", ["c-py"])
     assert row("Builds agents in Python.", ["made-up"]).verdict == "gap"
     assert row("Has 9 years of Python.", ["c-py", "made-up"]).verdict == "gap"
+
+
+# ---- steadier verdicts: the judge rates parts, code sets the verdict
+
+
+@pytest.mark.parametrize(
+    ("levels", "verdict"),
+    [
+        (["shown"], "strong"),
+        (["shown", "shown"], "strong"),
+        (["shown", "missing"], "partial"),
+        (["close"], "partial"),
+        (["close", "missing"], "partial"),
+        (["missing", "missing"], "gap"),
+        ([], "gap"),
+    ],
+)
+def test_the_verdict_follows_from_the_parts(levels: list[str], verdict: str) -> None:
+    row = match("Python", "strong", ("Builds agents in Python.", ["c-py"]))
+    row["parts"] = [{"asked": f"part {i}", "level": v} for i, v in enumerate(levels)]
+    model = FakeChatModel(script=[extraction(["Python"]), judged([row])])
+    (only,) = JobMatchAgent(MapRetriever({"Python": [PY]}), model).run("jd").result.matches
+    assert only.verdict == verdict
+    assert bool(only.evidence) == (verdict != "gap")
+
+
+SPOKEN = chunk("c-lang", "English (fluent), Arabic (basic, learning), Urdu (native).")
+
+
+@pytest.mark.parametrize(
+    ("req", "verdict"),
+    [
+        ("Arabic language skills", "partial"),
+        ("Arabic and English language skills", "partial"),
+        ("Advanced English", "strong"),
+        ("Arabic or English", "strong"),
+        ("Basic Arabic", "strong"),
+    ],
+)
+def test_a_basic_level_is_never_a_strong_match(req: str, verdict: str) -> None:
+    model = FakeChatModel(script=[
+        extraction([req]), judged([match(req, "strong", ("Speaks the language.", ["c-lang"]))])])
+    reply = JobMatchAgent(MapRetriever({req: [SPOKEN]}), model).run("jd")
+    assert reply.result.matches[0].verdict == verdict
+    # the judge's summary was written for "strong", so it goes when code lowers the verdict
+    assert (reply.result.summary == "A good fit.") == (verdict == "strong")
+
+
+def test_the_profile_is_searched_once_and_offered_for_every_requirement() -> None:
+    skills, gaps = chunk("c-skills", "Certificates: REFramework."), chunk("c-gaps", "Not built: X.")
+    retriever = MapRetriever({"Python": [PY], "RPA standards": [PY],
+                              PROFILE_QUERIES[0]: [skills, VOICE], PROFILE_QUERIES[1]: [gaps]})
+    row = match("RPA standards", "partial", ("Holds a REFramework certificate.", ["c-skills"]))
+    model = FakeChatModel(script=[
+        extraction(["Python", "RPA standards"]), judged([match("Python", "gap"), row]),
+        extraction(["Python"]), judged([match("Python", "gap")])])
+    agent = JobMatchAgent(retriever, model)
+    reply = agent.run("jd")
+    agent.run("another jd")
+    assert [retriever.calls.count(q) for q in PROFILE_QUERIES] == [1, 1]
+    assert "Chunks to check for every requirement: c-skills, c-gaps" in human_text(model.inputs[1])
+    assert "[c-gap]" not in human_text(model.inputs[1])  # the best chunk of each search only
+    assert [m.verdict for m in reply.result.matches] == ["gap", "partial"]
+
+
+def test_evidence_and_summary_are_in_the_third_person() -> None:
+    model = FakeChatModel(script=[
+        extraction(["Python"]),
+        judged([match("Python", "strong", ("I build agents in Python.", ["c-py"]))],
+               summary="I fit well.")])
+    result = JobMatchAgent(MapRetriever({"Python": [PY]}), model).run("jd").result
+    assert result.matches[0].evidence[0].text == "Maaz builds agents in Python."
+    assert result.summary == "Maaz fits well."
+
+
+def test_a_keyword_only_profile_search_is_not_kept() -> None:
+    class Down(MapRetriever):
+        def retrieve(self, question: str) -> Retrieval:
+            return Retrieval(super().retrieve(question).chunks, 0.0, keyword_only=True)
+
+    retriever = Down({"Python": [PY]})
+    one = [extraction(["Python"]), judged([match("Python", "gap")])]
+    agent = JobMatchAgent(retriever, FakeChatModel(script=one + one))
+    agent.run("jd")
+    agent.run("jd")
+    assert [retriever.calls.count(q) for q in PROFILE_QUERIES] == [2, 2]
+
+
+@pytest.mark.parametrize(
+    ("req", "verdict"),
+    [
+        ("Experience with Kubernetes", "partial"),
+        ("Helm charts", "partial"),
+        ("Running services on Kubernetes in production", "gap"),
+        ("Experience with Terraform", "strong"),
+    ],
+)
+def test_kubernetes_is_at_most_exercise_experience(req: str, verdict: str) -> None:
+    source = chunk("c-aks", "Short exercise on AKS (Kubernetes) with Helm and Terraform.")
+    text = "He used AKS, Helm and Terraform in a short exercise."
+    model = FakeChatModel(script=[
+        extraction([req]), judged([match(req, "strong", (text, ["c-aks"]))])])
+    result = JobMatchAgent(MapRetriever({req: [source]}), model).run("jd").result
+    (row,) = result.matches
+    assert (row.verdict, bool(row.evidence)) == (verdict, verdict != "gap")
+    told = " ".join([*(c.text for c in row.evidence), result.summary])
+    assert told.count("does not run on Kubernetes") == 1  # the limit, wherever it is mentioned
+
+
+@pytest.mark.parametrize(
+    ("req", "claims", "verdict"),
+    [
+        ("Production multi-tenant experience", ["Built Workbay, a multi-tenant platform."],
+         "partial"),
+        ("Multi-tenant design", ["Built Workbay, a multi-tenant platform."], "strong"),
+        ("Human approval in production", ["Built approvals in Workbay.", "Runs the COI agent."],
+         "strong"),
+    ],
+)
+def test_workbay_alone_is_not_production_experience(
+    req: str, claims: list[str], verdict: str
+) -> None:
+    model = FakeChatModel(script=[
+        extraction([req]), judged([match(req, "strong", *((c, ["c-py"]) for c in claims))])])
+    (row,) = JobMatchAgent(MapRetriever({req: [PY]}), model).run("jd").result.matches
+    assert row.verdict == verdict
+    assert row.evidence[-1].text == WORKBAY_LIMIT
+
+
+def test_workbay_evidence_is_known_by_its_section() -> None:
+    req = "Production database security"
+    own = Chunk("c-own", "src", "p.md", "Selected work > My own agent platform", "https://e.com",
+                "abc123", "2026-01-01", "Row-level security tests.")
+    model = FakeChatModel(script=[
+        extraction([req]), judged([match(req, "strong", ("Tests row security.", ["c-own"]))])])
+    (row,) = JobMatchAgent(MapRetriever({req: [own]}), model).run("jd").result.matches
+    assert row.verdict == "partial"
+
+
+def test_years_with_tools_are_strong_only_when_a_source_states_them() -> None:
+    req = "4+ years of UiPath and SQL"
+    both = ("Works with UiPath and SQL.", ["c-t"])
+    for text, verdict in [
+        ("UiPath and SQL.\nOver six years of projects.", "partial"),
+        ("Six years of UiPath and SQL.", "strong"),
+    ]:
+        model = FakeChatModel(script=[extraction([req]), judged([match(req, "strong", both)])])
+        retriever = MapRetriever({req: [chunk("c-t", text)]})
+        (row,) = JobMatchAgent(retriever, model).run("jd").result.matches
+        assert row.verdict == verdict
+
+
+@pytest.mark.parametrize(
+    ("req", "text", "verdict"),
+    [
+        ("Define standards for REFramework", "Built on REFramework.", "partial"),
+        ("Define standards for REFramework", "He has never used REFramework.", "gap"),
+        ("Experience with PyTorch", "Built on REFramework.", "gap"),
+        ("Fine-tuning OpenAI models", "Uses OpenAI.", "gap"),
+        ("Fine-tuning LLMs", "Uses LLMs.", "gap"),
+    ],
+)
+def test_a_tool_he_used_is_never_a_gap(req: str, text: str, verdict: str) -> None:
+    model = FakeChatModel(script=[extraction([req]), judged([match(req, "gap")])])
+    retriever = MapRetriever({req: [chunk("c-t", text)]})
+    (row,) = JobMatchAgent(retriever, model).run("jd").result.matches
+    assert row.verdict == verdict
+
+
+def test_a_name_from_another_chunk_we_sent_adds_that_chunk() -> None:
+    req = "Experience with RAG"
+    project, skills = chunk("c-p", "A help-desk agent."), chunk("c-s", "Skills: RAG.")
+    model = FakeChatModel(script=[extraction([req]), judged([
+        match(req, "strong", ("He lists RAG in his skills.", ["c-p"]))])])
+    retriever = MapRetriever({req: [project, skills]})
+    (row,) = JobMatchAgent(retriever, model).run("jd").result.matches
+    assert (row.verdict, row.evidence[0].chunk_ids) == ("strong", ["c-p", "c-s"])

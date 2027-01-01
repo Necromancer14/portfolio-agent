@@ -33,7 +33,16 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 from app.budget import BudgetLike, utc_now
 from app.config import Settings
-from app.guards.output import check_citations, check_numbers
+from app.guards.output import (
+    LIMIT_CHUNK,
+    WORKBAY,
+    check_citations,
+    check_limits,
+    check_numbers,
+    check_wording,
+    missing_limits,
+    third_person,
+)
 from app.guards.redact import redacting_client
 from app.retrieval.chunk import Chunk
 from app.retrieval.fuse import Retrieval
@@ -134,6 +143,25 @@ def topic_of(history: History, names: Names) -> str:
         projects = names.projects_in(str(history[-1]["answer"]))
         topic = " ".join([topic, *projects[:2]])
     return topic
+
+
+# Short questions that miss their chunk: "Where did he study?" scores below the relevance gate, and
+# "Is he certified?" finds project pages. The section's own words are added to the search only.
+_SECTION_WORDS = (
+    # not the certificate of insurance agent
+    (re.compile(r"\b(?:certified|certifications?|certificates?\s+(?:does|has)\s+(?:he|maaz))\b",
+                re.IGNORECASE), "Certifications and education"),
+    (re.compile(r"\b(?:where\s+did\b.*\bstudy|degrees?|universit|graduat|educat)",
+                re.IGNORECASE), "Education: degree and university"),
+    (re.compile(r"\b(?:job\s+title|employer|(?:current|present)(?:ly)?\s+(?:job|role|position"
+                r"|employ\w*|work\w*)|where\s+does\s+(?:he|maaz)\s+work)\b", re.IGNORECASE),
+     "Experience: job titles, companies and dates of each role"),
+)
+
+
+def search_text(question: str) -> str:
+    """The question, plus the name of the section that answers it when the question is vague."""
+    return " ".join([question, *(w for pattern, w in _SECTION_WORDS if pattern.search(question))])
 
 
 def merge(first: Retrieval, second: Retrieval) -> Retrieval:
@@ -518,7 +546,7 @@ class ResearchAgent:
         the topic names a project, the write-ups of other projects are left out: live, "What were
         the results?" after TELUS listed the figures of four projects as one."""
         question, history = args
-        alone = self._retriever.retrieve(question)
+        alone = self._retriever.retrieve(search_text(question))
         if not history:
             return alone
         topic = topic_of(history, self._names)
@@ -589,7 +617,7 @@ class ResearchAgent:
             return ABSTAINED, False
         check_start = time.perf_counter()
         checked: tuple[Answer, TraceEvent] = RunnableLambda(_check, name="check").invoke(
-            (parsed, retrieval.chunks)
+            (parsed, retrieval.chunks, question)
         )
         answer, event = checked
         check_ms = round((time.perf_counter() - check_start) * 1000)
@@ -597,23 +625,69 @@ class ResearchAgent:
         return answer, not retrieval.keyword_only
 
 
-def _check(args: tuple[Answer, list[Chunk]]) -> tuple[Answer, TraceEvent]:
+def with_limits(claims: Sequence[Claim], dropped: Sequence[Claim] = ()) -> list[Claim]:
+    """The claims, plus Maaz's limit for each topic (Kubernetes, Workbay) they mention without
+    it. When every claim said too much and was dropped, the limit alone is the answer."""
+    said = " ".join(c.text for c in claims)
+    text = said or " ".join(c.text for c in dropped)
+    return [
+        *claims, *(Claim(text=t, chunk_ids=[LIMIT_CHUNK]) for t in missing_limits(text, said))
+    ]
+
+
+def _with_source(claim: Claim, texts: Mapping[str, str]) -> Claim:
+    """The claim, citing one more retrieved chunk when that chunk has the count in words that the
+    cited ones lack: "two working agents" is in another Workbay section than the rest."""
+    missing = [d.reason.split(": ")[1] for d in check_numbers([claim], texts).dropped]
+    if not missing or re.search(r"\d", missing[0]):
+        return claim
+    for cid in texts:
+        more = Claim(text=claim.text, chunk_ids=[*claim.chunk_ids, cid])
+        if check_numbers([more], texts).kept:
+            return more
+    return claim
+
+
+_TRY = re.compile(r"\b(?:try|see|demo|link|visit)\b", re.IGNORECASE)
+_DEMO_URL = re.compile(r"https://workbay-demo\.pages\.dev")
+
+
+def _demo_link(question: str, claims: Sequence[Claim], texts: Mapping[str, str]) -> list[Claim]:
+    """The address of the Workbay demo, when the question asks to try it and no claim gives it."""
+    said = " ".join(c.text for c in claims)
+    if not (WORKBAY.search(question) and _TRY.search(question) and WORKBAY.search(said)):
+        return []
+    found = [(cid, m[0]) for cid, text in texts.items() if (m := _DEMO_URL.search(text))]
+    if not found or found[0][1] in said:
+        return []
+    return [Claim(text=f"The demo is at {found[0][1]}.", chunk_ids=[found[0][0]])]
+
+
+def _check(args: tuple[Answer, list[Chunk], str]) -> tuple[Answer, TraceEvent]:
     """Citation and number checks. The answer keeps only grounded claims; none left means
     abstain."""
-    parsed, chunks = args
+    parsed, chunks, question = args
     # The model sees each chunk as section_path plus text, so numbers may come from either.
     texts = {c.id: f"{c.section_path}\n{c.text}" for c in chunks}
     claims = parsed.claims if parsed.status == "answered" else []
     cited = check_citations(claims, texts.keys())
-    grounded = check_numbers(cited.kept, texts)
+    grounded = check_numbers([_with_source(c, texts) for c in cited.kept], texts)
+    worded = check_wording(grounded.kept)
+    limited = check_limits(worded.kept)
+    kept = with_limits(
+        [Claim(text=third_person(c.text), chunk_ids=c.chunk_ids) for c in limited.kept],
+        [d.claim for d in limited.dropped],
+    )
+    kept += _demo_link(question, kept, texts)
+    dropped = cited.dropped + grounded.dropped + worded.dropped + limited.dropped
     event = TraceEvent(
         "check",
         {
             "model_status": parsed.status,
-            "kept": [_claim_data(c) for c in grounded.kept],
-            "dropped": [_claim_data(d.claim, d.reason) for d in cited.dropped + grounded.dropped],
+            "kept": [_claim_data(c) for c in kept],
+            "dropped": [_claim_data(d.claim, d.reason) for d in dropped],
         },
     )
-    if not grounded.kept:
+    if not kept:
         return ABSTAINED, event
-    return parsed.model_copy(update={"claims": grounded.kept}), event
+    return parsed.model_copy(update={"claims": kept}), event

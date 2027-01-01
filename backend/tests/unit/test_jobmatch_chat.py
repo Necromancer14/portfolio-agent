@@ -41,7 +41,7 @@ def extraction() -> FakeReply:
 
 
 def judge(claim: str, summary: str = "A fit.") -> FakeReply:
-    match = {"requirement": "Python", "verdict": "strong",
+    match = {"requirement": "Python", "parts": [{"asked": "Python", "level": "shown"}],
              "evidence": [{"text": claim, "chunk_ids": ["t-00"]}]}
     return FakeReply(text=json.dumps({"matches": [match], "summary": summary}))
 
