@@ -11,6 +11,7 @@ from app.guards.output import (
     check_numbers,
     check_wording,
     extract_numbers,
+    missing_denial,
     missing_limits,
     third_person,
 )
@@ -302,3 +303,12 @@ def test_a_claim_about_the_chunks_or_cut_off_is_no_answer() -> None:
     checked = check_wording([claim(t, "a-00") for t in bad + good])
     assert [c.text for c in checked.kept] == good
     assert third_person("He worked at Oz (dates stated in chunk).") == "He worked at Oz."
+
+
+def test_a_question_about_kubernetes_in_production_gets_a_plain_no() -> None:
+    question = "Does Maaz know Kubernetes, and has he run it in production?"
+    vague = "He ran a short exercise on AKS, but the live product does not run on Kubernetes."
+    assert missing_denial(question, vague) == [K8S_LIMIT]
+    assert missing_denial(question, "Maaz has not run Kubernetes in production.") == []
+    assert missing_denial(question, K8S_LIMIT) == []
+    assert missing_denial("Does he know Kubernetes?", vague) == []

@@ -84,6 +84,7 @@ _TOOL = re.compile(r"[A-Za-z]*[A-Z][a-z]{2,}")
 _FIELDS = frozenset({"AI", "IT", "ML", "RPA", "LLM", "LLMs"})  # not tools: job titles show them
 _TRAINING = re.compile(r"\b(?:fine-?\s?tun|train)", re.IGNORECASE)  # using a model is not this
 _DENIAL = re.compile(r"\b(?:not|no|never|without|gaps?)\b", re.IGNORECASE)
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 MIN_CLAIM_WORDS = 4
 # Headings of the Workbay sections on the site and in the README; the text may not name it.
 _WORKBAY_SECTION = re.compile(r"workbay|my own agent platform|private project", re.IGNORECASE)
@@ -435,8 +436,10 @@ class JobMatchAgent:
             texts = {i: f"{unique[i].section_path}\n{unique[i].text}" for i in ids}
             ok = check_numbers([Claim(text=judged.summary.strip(), chunk_ids=ids)], texts)
             if ok.kept:
-                ok = check_limits(ok.kept)
-            if ok.kept:
+                # by sentence: production work in one is not about Kubernetes in the next
+                ok = check_limits([Claim(text=s, chunk_ids=ids)
+                                   for s in _SENTENCE_END.split(judged.summary.strip())])
+            if ok.kept and not ok.dropped:
                 summary = third_person(judged.summary.strip())
             else:
                 dropped.append({"text": judged.summary, "reason": ok.dropped[0].reason})

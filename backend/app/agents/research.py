@@ -40,6 +40,7 @@ from app.guards.output import (
     check_limits,
     check_numbers,
     check_wording,
+    missing_denial,
     missing_limits,
     third_person,
 )
@@ -679,6 +680,8 @@ def _check(args: tuple[Answer, list[Chunk], str]) -> tuple[Answer, TraceEvent]:
         [d.claim for d in limited.dropped],
     )
     kept += _demo_link(question, kept, texts)
+    said = " ".join(c.text for c in kept)
+    kept += [Claim(text=t, chunk_ids=[LIMIT_CHUNK]) for t in missing_denial(question, said)]
     dropped = cited.dropped + grounded.dropped + worded.dropped + limited.dropped
     event = TraceEvent(
         "check",

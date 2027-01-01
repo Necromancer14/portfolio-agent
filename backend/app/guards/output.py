@@ -217,7 +217,8 @@ KUBERNETES = _re(r"\b(?:kubernetes|k8s|aks|helm)\b")
 WORKBAY = _re(r"\b(?:workbay|interview\s+kit)\b")
 LIMIT_CHUNK = "extra-extra-md-00"  # the extra facts, where Maaz states these limits
 K8S_LIMIT = (
-    "Maaz used Kubernetes in a short exercise with synthetic data and one test run; "
+    "Maaz used Kubernetes in a short exercise with synthetic data and one test run, never in "
+    "production; "
     "the live product does not run on Kubernetes."
 )
 WORKBAY_LIMIT = (
@@ -305,6 +306,17 @@ def check_limits[C: ClaimLike](claims: Sequence[C]) -> CheckResult[C]:
         else:
             kept.append(claim)
     return CheckResult(kept, dropped)
+
+
+_PRODUCTION = _re(r"\bproduction\b")
+_NO_PRODUCTION = _re(r"(?:\b(?:not|never|no)|n['\u2019]t)\b[^.;]*\bproduction\b")
+
+
+def missing_denial(question: str, text: str) -> list[str]:
+    """The limit, when the question asks about Kubernetes in production and the answer never says
+    no. Live, the fallback model only said that it was an exercise."""
+    asked = KUBERNETES.search(question) and _PRODUCTION.search(question)
+    return [K8S_LIMIT] if asked and text and not _NO_PRODUCTION.search(text) else []
 
 
 def missing_limits(text: str, stated: str | None = None) -> list[str]:

@@ -26,4 +26,4 @@ How to choose the level:
 
 Be honest: never raise a level to please the reader. If a claim would not convince a careful recruiter, lower the level.
 
-Also return summary: two sentences on the overall fit. All parts "shown" is a strong match, all "missing" is a gap, anything else is partial. Say what fits best and what is missing, using only the evidence and levels above. No new facts, no numbers, and no praise beyond the levels.
+Also return summary: two sentences on the overall fit. All parts "shown" is a strong match, all "missing" is a gap, anything else is partial. Say what fits best and what is missing, using only the evidence and levels above. No new facts, no numbers, and no praise beyond the levels. Write it in plain words for a recruiter: the labels above ("shown", "close", "missing", "level", "part") never appear in it.

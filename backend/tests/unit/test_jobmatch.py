@@ -625,3 +625,20 @@ def test_a_name_from_another_chunk_we_sent_adds_that_chunk() -> None:
     retriever = MapRetriever({req: [project, skills]})
     (row,) = JobMatchAgent(retriever, model).run("jd").result.matches
     assert (row.verdict, row.evidence[0].chunk_ids) == ("strong", ["c-p", "c-s"])
+
+
+@pytest.mark.parametrize(
+    ("summary", "kept"),
+    [
+        ("Strong in production approval. His Kubernetes work was an exercise rather than "
+         "production use.", True),
+        ("He knows Kubernetes. It runs in production.", False),
+        ("He runs Kubernetes in production. He knows Python.", False),
+    ],
+)
+def test_a_summary_is_held_to_the_limits_by_sentence(summary: str, kept: bool) -> None:
+    model = FakeChatModel(script=[
+        extraction(["Python"]),
+        judged([match("Python", "strong", ("Builds agents in Python.", ["c-py"]))], summary)])
+    result = JobMatchAgent(MapRetriever({"Python": [PY]}), model).run("jd").result
+    assert result.summary.startswith(summary) == kept
