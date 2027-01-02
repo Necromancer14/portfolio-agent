@@ -446,6 +446,10 @@ def check_years[C: ClaimLike](
 # ---- wording: the sources are written by Maaz, so a copied sentence says "I wrote"
 
 _ASIDE = _re(r"\s*\([^()]*\bchunks?\b[^()]*\)")  # "(dates stated in chunk)"
+# "the years are not stated in this chunk": only the end goes
+_IN_CHUNK = _re(
+    r"(?<=ed|en|wn|nd)\s+(?:in|by)\s+(?:(?:this|the|these|that|any|its|cited)\s+)+chunks?\b"
+)
 # Live, "is he certified?" got "Maaz has not provided information ... in the available chunks",
 # with his certificates in those chunks. A sentence that stops halfway says nothing either.
 _NOT_AN_ANSWER = _re(
@@ -497,7 +501,7 @@ def _he_form(verb: str) -> str:
 def third_person(text: str) -> str:
     """"I wrote" -> "Maaz wrote", "my own" -> "his own". Quoted words stay as they are, and a
     remark about "the chunk" goes."""
-    text = _ASIDE.sub("", text)
+    text = _IN_CHUNK.sub("", _ASIDE.sub("", text))
     named = "maaz" in text.lower()
 
     def swap(m: re.Match[str]) -> str:

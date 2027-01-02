@@ -295,6 +295,7 @@ def test_a_claim_about_the_chunks_or_cut_off_is_no_answer() -> None:
     bad = [
         "Maaz has not provided information about certifications in the available chunks.",
         "Workbay has a public demo with made-.",
+        "His certificates are not mentioned in the available chunks.",
         "After feedback, 6/13% were wrongly abstained.",
     ]
     good = ["The sources found do not show Google Cloud.", "He holds a degree (BS).",
@@ -303,6 +304,9 @@ def test_a_claim_about_the_chunks_or_cut_off_is_no_answer() -> None:
     checked = check_wording([claim(t, "a-00") for t in bad + good])
     assert [c.text for c in checked.kept] == good
     assert third_person("He worked at Oz (dates stated in chunk).") == "He worked at Oz."
+    said = "He uses UiPath, but the specific years of experience are not stated"
+    assert third_person(f"{said} in this chunk.") == f"{said}."
+    assert third_person(f"{said} in the cited chunks.") == f"{said}."
 
 
 def test_a_question_about_kubernetes_in_production_gets_a_plain_no() -> None:
