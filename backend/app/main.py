@@ -11,6 +11,7 @@ from sqlalchemy import create_engine
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.agents.research import AnswerCache, chat_model, index_version
+from app.agents.saved import load_saved
 from app.api.chat import make_chunk_lookup
 from app.api.chat import router as chat_router
 from app.budget import Budget
@@ -149,6 +150,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             ),
             retriever=retriever,
             cache=AnswerCache(engine),
+            saved=load_saved(Path(settings.saved_answers_path), app.state.index_version),
             index_version=app.state.index_version,
             names=load_names(con),
             budget=Budget(engine, settings.daily_token_budget),

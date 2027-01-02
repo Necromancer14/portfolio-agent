@@ -114,11 +114,13 @@ def make_graph(
     tools: dict[str, BaseTool] | None = None,
     max_tool_calls: int = 3,
     checkpointer: Any = None,
+    saved: Any = None,
 ) -> Any:
     """The supervisor graph with fakes: `model` serves every model call (router and agents),
     an in-memory checkpointer unless one is given, the real agents.yaml unless a path is given."""
     import sqlite3
 
+    from app.agents.saved import SavedAnswers
     from app.graph.harness import Deps, load_agents
     from app.graph.state import make_checkpointer
     from app.graph.supervisor import build_graph
@@ -128,6 +130,7 @@ def make_graph(
         model_for=lambda limits: model,
         retriever=retriever if retriever is not None else FakeRetriever([]),
         budget=budget,
+        saved=saved if saved is not None else SavedAnswers(),
         tools=tools or {},
         max_tool_calls=max_tool_calls,
     )
@@ -140,7 +143,13 @@ def make_graph(
 TEST_PRIVATE_NAME = "Zorblax Mutual"
 
 
-def make_chat_app(model: BaseChatModel, chunks: list[Chunk], config_path: Any = None) -> Any:
+def make_chat_app(
+    model: BaseChatModel,
+    chunks: list[Chunk],
+    config_path: Any = None,
+    saved: Any = None,
+    budget: Any = None,
+) -> Any:
     """The FastAPI app without its lifespan: graph, chunk lookup and guards injected, so
     /chat runs on fakes (no index, no network)."""
     from app.graph.harness import load_agents
@@ -153,7 +162,8 @@ def make_chat_app(model: BaseChatModel, chunks: list[Chunk], config_path: Any = 
     config = load_agents(config_path, 3)
     blocklist = Blocklist([TEST_PRIVATE_NAME])
     app = create_app()
-    app.state.graph = make_graph(model, config_path=config_path, retriever=FakeRetriever(chunks))
+    app.state.graph = make_graph(model, config_path=config_path, retriever=FakeRetriever(chunks),
+                                 saved=saved, budget=budget)
     app.state.chunk_lookup = {c.id: c for c in chunks}.get
     app.state.off_limits = OffLimits(blocklist, config.rules)
     app.state.output_guard = OutputGuard(

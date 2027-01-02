@@ -1,0 +1,944 @@
+{
+  "index_version": "45559943853716e5b17e4c329235b587bdfe71f9b475eed4e94ad9022e769742",
+  "answers": [
+    {
+      "question": "What did Maaz build at TELUS?",
+      "also": [
+        "What did Maaz do at TELUS?"
+      ],
+      "route": "research",
+      "ask": null,
+      "answer": {
+        "status": "answered",
+        "claims": [
+          {
+            "text": "Maaz built a UiPath automation on REFramework for TELUS Business Connect order processing.",
+            "chunk_ids": [
+              "portfolio-projects-telus-business-connect-readme-md-00"
+            ]
+          },
+          {
+            "text": "The automation reads customer and order data from emails and Excel, validates it, and creates the order in the internal system through APIs.",
+            "chunk_ids": [
+              "portfolio-projects-telus-business-connect-readme-md-00"
+            ]
+          },
+          {
+            "text": "It sends response files and email confirmations with dynamic subjects for auto-replies, and has built-in error handling and retries.",
+            "chunk_ids": [
+              "portfolio-projects-telus-business-connect-readme-md-00"
+            ]
+          },
+          {
+            "text": "Process efficiency went from 70% to 97%, average handling time per order went from 15 minutes to 3, and manual intervention fell by 60%.",
+            "chunk_ids": [
+              "portfolio-projects-telus-business-connect-readme-md-00"
+            ]
+          }
+        ],
+        "follow_ups": [
+          "What stack was used for TELUS Business Connect?",
+          "What was the problem with order processing at TELUS?"
+        ]
+      },
+      "job_match": null,
+      "message": null
+    },
+    {
+      "question": "What has Maaz put into production on Azure?",
+      "also": [
+        "What has Maaz built on Azure?"
+      ],
+      "route": "research",
+      "ask": "What has Maaz put into production on Azure? Say which agent it is, for which kind of client, the Azure services it runs on, how long it took and its results. Then say how his own Invoice Desk was deployed to Azure and how that differs from its public demo.",
+      "answer": {
+        "status": "answered",
+        "claims": [
+          {
+            "text": "Maaz put a certificate of insurance agent into production on Azure for a US insurance client.",
+            "chunk_ids": [
+              "portfolio-index-html-02",
+              "portfolio-readme-md-01"
+            ]
+          },
+          {
+            "text": "It runs on Azure Service Bus, Cosmos DB for the audit trail, Blob Storage for the PDFs, and Azure AI Foundry, with managed identities between services.",
+            "chunk_ids": [
+              "portfolio-index-html-02",
+              "portfolio-readme-md-01"
+            ]
+          },
+          {
+            "text": "It went from discovery to production in about 2.5 months, and automated scenarios cover about 95% of requests while a person approves every certificate before it goes out.",
+            "chunk_ids": [
+              "portfolio-index-html-02",
+              "portfolio-readme-md-01"
+            ]
+          },
+          {
+            "text": "His own Invoice Desk was deployed to Azure with Terraform using Container Apps, PostgreSQL with pgvector, Key Vault, Azure AI Foundry and Application Insights.",
+            "chunk_ids": [
+              "portfolio-index-html-06",
+              "invoice-desk-readme-md-01"
+            ]
+          },
+          {
+            "text": "The Azure deployment uses a managed identity to reach Key Vault, Foundry and Application Insights, and GitHub deploys without a stored key while OpenTelemetry sends traces to Application Insights.",
+            "chunk_ids": [
+              "portfolio-index-html-06"
+            ]
+          },
+          {
+            "text": "This Azure deployment is separate from the public demo, which runs on Render with SQLite and keyword search.",
+            "chunk_ids": [
+              "portfolio-index-html-06",
+              "portfolio-readme-md-01"
+            ]
+          }
+        ],
+        "follow_ups": [
+          "What frameworks and libraries are used in Invoice Desk?",
+          "What were the exact results of the synthetic tests for Invoice Desk?",
+          "How does the feedback-agent work?"
+        ]
+      },
+      "job_match": null,
+      "message": null
+    },
+    {
+      "question": "How does Maaz keep AI agents under control?",
+      "also": [],
+      "route": "research",
+      "ask": "How does Maaz keep AI agents under control? First say in one full sentence how he splits the work between the model, code and people. Then cover who approves in his production certificate of insurance agent and how its steps are logged. Then cover Workbay: who may approve, when a second person is needed and whether a team can switch a rule off.",
+      "answer": {
+        "status": "answered",
+        "claims": [
+          {
+            "text": "Maaz splits the work by having the model read and explain, code make the decisions, and people approve.",
+            "chunk_ids": [
+              "portfolio-index-html-03"
+            ]
+          },
+          {
+            "text": "In his production certificate of insurance agent at Oz, a person approves every certificate before it goes out, and every step is written to an audit trail.",
+            "chunk_ids": [
+              "portfolio-index-html-02",
+              "portfolio-readme-md-01"
+            ]
+          },
+          {
+            "text": "In Workbay, whoever starts a run or answers its question cannot approve it.",
+            "chunk_ids": [
+              "portfolio-index-html-09"
+            ]
+          },
+          {
+            "text": "In Workbay, above a set amount, two different people must approve.",
+            "chunk_ids": [
+              "portfolio-index-html-09"
+            ]
+          },
+          {
+            "text": "In Workbay, a small team can switch off the rule that prevents the person who starts a run or answers its question from approving it, and those approvals are marked.",
+            "chunk_ids": [
+              "portfolio-index-html-09"
+            ]
+          },
+          {
+            "text": "Workbay is Maaz's own project: it has a public demo with made-up data, but the full platform is not deployed.",
+            "chunk_ids": [
+              "extra-extra-md-00"
+            ]
+          }
+        ],
+        "follow_ups": [
+          "What technologies does Invoice Desk use?",
+          "How many tests does Workbay have?"
+        ]
+      },
+      "job_match": null,
+      "message": null
+    },
+    {
+      "question": "AI Engineer, Agentic Systems\n\nRequirements:\n- 4+ years in software or automation\n- Hands-on LangGraph\n- Azure AI Foundry in production\n- Strong Python\n- Arabic and English\n- Production voice agents",
+      "also": [],
+      "route": "jobmatch",
+      "ask": null,
+      "answer": {
+        "status": "answered",
+        "claims": [
+          {
+            "text": "Maaz worked as an RPA Developer, Senior RPA Developer, and AI Automation Lead and RPA Solution Architect from November 2020 to February 2026, and as a Consultant for AI Business Applications from February 2026 to present at Oz.",
+            "chunk_ids": [
+              "portfolio-readme-md-05"
+            ]
+          },
+          {
+            "text": "Maaz holds a BS in Software Engineering from Punjab University College of Information Technology, Lahore, spanning 2016 to 2020.",
+            "chunk_ids": [
+              "portfolio-readme-md-05",
+              "portfolio-index-html-19"
+            ]
+          },
+          {
+            "text": "Over six years, Maaz has automated 100+ business processes across 30+ projects.",
+            "chunk_ids": [
+              "extra-extra-md-00"
+            ]
+          },
+          {
+            "text": "Invoice Desk runs the LangGraph engine end to end, with the settings showing \"Engine: LangGraph\", and was compared in LangSmith experiments against a hand-built version.",
+            "chunk_ids": [
+              "portfolio-index-html-04",
+              "portfolio-index-html-07"
+            ]
+          },
+          {
+            "text": "Invoice Desk lists LangGraph among its technologies.",
+            "chunk_ids": [
+              "portfolio-index-html-04"
+            ]
+          },
+          {
+            "text": "Maaz built a certificate of insurance agent for a US insurance client at Oz on Azure AI Foundry that went from discovery to production in about 2.5 months.",
+            "chunk_ids": [
+              "portfolio-readme-md-01"
+            ]
+          },
+          {
+            "text": "Invoice Desk is deployed to Azure with Terraform, utilizing Azure AI Foundry.",
+            "chunk_ids": [
+              "portfolio-readme-md-02"
+            ]
+          },
+          {
+            "text": "Python is listed as a language that Maaz works with and uses in Invoice Desk.",
+            "chunk_ids": [
+              "portfolio-readme-md-05",
+              "portfolio-index-html-04",
+              "portfolio-readme-md-02"
+            ]
+          },
+          {
+            "text": "Maaz speaks English (fluent), Arabic (basic, learning), and Urdu (native).",
+            "chunk_ids": [
+              "portfolio-readme-md-05",
+              "portfolio-index-html-19"
+            ]
+          },
+          {
+            "text": "Invoice Desk features full Arabic and English support, including Arabic dashboard layouts and month-end Excel reports in English or Arabic.",
+            "chunk_ids": [
+              "invoice-desk-readme-md-00",
+              "portfolio-index-html-04"
+            ]
+          }
+        ],
+        "follow_ups": []
+      },
+      "job_match": {
+        "role_title": "AI Engineer, Agentic Systems",
+        "matches": [
+          {
+            "requirement": "4+ years in software or automation",
+            "verdict": "strong",
+            "evidence": [
+              {
+                "text": "Maaz worked as an RPA Developer, Senior RPA Developer, and AI Automation Lead and RPA Solution Architect from November 2020 to February 2026, and as a Consultant for AI Business Applications from February 2026 to present at Oz.",
+                "chunk_ids": [
+                  "portfolio-readme-md-05"
+                ]
+              },
+              {
+                "text": "Maaz holds a BS in Software Engineering from Punjab University College of Information Technology, Lahore, spanning 2016 to 2020.",
+                "chunk_ids": [
+                  "portfolio-readme-md-05",
+                  "portfolio-index-html-19"
+                ]
+              },
+              {
+                "text": "Over six years, Maaz has automated 100+ business processes across 30+ projects.",
+                "chunk_ids": [
+                  "extra-extra-md-00"
+                ]
+              }
+            ]
+          },
+          {
+            "requirement": "Hands-on LangGraph",
+            "verdict": "strong",
+            "evidence": [
+              {
+                "text": "Invoice Desk runs the LangGraph engine end to end, with the settings showing \"Engine: LangGraph\", and was compared in LangSmith experiments against a hand-built version.",
+                "chunk_ids": [
+                  "portfolio-index-html-04",
+                  "portfolio-index-html-07"
+                ]
+              },
+              {
+                "text": "Invoice Desk lists LangGraph among its technologies.",
+                "chunk_ids": [
+                  "portfolio-index-html-04"
+                ]
+              }
+            ]
+          },
+          {
+            "requirement": "Azure AI Foundry in production",
+            "verdict": "strong",
+            "evidence": [
+              {
+                "text": "Maaz built a certificate of insurance agent for a US insurance client at Oz on Azure AI Foundry that went from discovery to production in about 2.5 months.",
+                "chunk_ids": [
+                  "portfolio-readme-md-01"
+                ]
+              },
+              {
+                "text": "Invoice Desk is deployed to Azure with Terraform, utilizing Azure AI Foundry.",
+                "chunk_ids": [
+                  "portfolio-readme-md-02"
+                ]
+              }
+            ]
+          },
+          {
+            "requirement": "Strong Python",
+            "verdict": "strong",
+            "evidence": [
+              {
+                "text": "Python is listed as a language that Maaz works with and uses in Invoice Desk.",
+                "chunk_ids": [
+                  "portfolio-readme-md-05",
+                  "portfolio-index-html-04",
+                  "portfolio-readme-md-02"
+                ]
+              }
+            ]
+          },
+          {
+            "requirement": "Arabic and English",
+            "verdict": "partial",
+            "evidence": [
+              {
+                "text": "Maaz speaks English (fluent), Arabic (basic, learning), and Urdu (native).",
+                "chunk_ids": [
+                  "portfolio-readme-md-05",
+                  "portfolio-index-html-19"
+                ]
+              },
+              {
+                "text": "Invoice Desk features full Arabic and English support, including Arabic dashboard layouts and month-end Excel reports in English or Arabic.",
+                "chunk_ids": [
+                  "invoice-desk-readme-md-00",
+                  "portfolio-index-html-04"
+                ]
+              }
+            ]
+          },
+          {
+            "requirement": "Production voice agents",
+            "verdict": "gap",
+            "evidence": []
+          }
+        ],
+        "summary": "Maaz demonstrates strong fit in software and automation experience, hands-on LangGraph usage, Azure AI Foundry in production, and Python skills, alongside fluent English. However, his Arabic proficiency is at a basic learning level rather than fluent, and he lacks experience with production voice agents."
+      },
+      "message": "Role: AI Engineer, Agentic Systems\n\n1. 4+ years in software or automation: Strong match.\n   - Maaz worked as an RPA Developer, Senior RPA Developer, and AI Automation Lead and RPA Solution Architect from November 2020 to February 2026, and as a Consultant for AI Business Applications from February 2026 to present at Oz.\n   - Maaz holds a BS in Software Engineering from Punjab University College of Information Technology, Lahore, spanning 2016 to 2020.\n   - Over six years, Maaz has automated 100+ business processes across 30+ projects.\n2. Hands-on LangGraph: Strong match.\n   - Invoice Desk runs the LangGraph engine end to end, with the settings showing \"Engine: LangGraph\", and was compared in LangSmith experiments against a hand-built version.\n   - Invoice Desk lists LangGraph among its technologies.\n3. Azure AI Foundry in production: Strong match.\n   - Maaz built a certificate of insurance agent for a US insurance client at Oz on Azure AI Foundry that went from discovery to production in about 2.5 months.\n   - Invoice Desk is deployed to Azure with Terraform, utilizing Azure AI Foundry.\n4. Strong Python: Strong match.\n   - Python is listed as a language that Maaz works with and uses in Invoice Desk.\n5. Arabic and English: Partial match.\n   - Maaz speaks English (fluent), Arabic (basic, learning), and Urdu (native).\n   - Invoice Desk features full Arabic and English support, including Arabic dashboard layouts and month-end Excel reports in English or Arabic.\n6. Production voice agents: Gap.\n   - No evidence found in the public content.\n\nSummary: Maaz demonstrates strong fit in software and automation experience, hands-on LangGraph usage, Azure AI Foundry in production, and Python skills, alongside fluent English. However, his Arabic proficiency is at a basic learning level rather than fluent, and he lacks experience with production voice agents."
+    },
+    {
+      "question": "Who is Maaz?",
+      "also": [
+        "Tell me about Maaz",
+        "What does Maaz do?"
+      ],
+      "route": "research",
+      "ask": "Who is Maaz? Cover his job title, where he is based, his current job and company, his years of experience, his main results, and the roles he is open to.",
+      "answer": {
+        "status": "answered",
+        "claims": [
+          {
+            "text": "Maaz is an AI engineer with 6+ years of experience based in Riyadh, Saudi Arabia.",
+            "chunk_ids": [
+              "portfolio-index-html-00"
+            ]
+          },
+          {
+            "text": "He works as a Consultant for AI Business Applications at Oz.",
+            "chunk_ids": [
+              "portfolio-readme-md-05"
+            ]
+          },
+          {
+            "text": "He has automated 100+ business processes across 30+ projects over six years.",
+            "chunk_ids": [
+              "portfolio-index-html-00"
+            ]
+          },
+          {
+            "text": "His automated scenarios cover about 95% of certificate requests in his production certificate of insurance agent.",
+            "chunk_ids": [
+              "portfolio-index-html-00",
+              "portfolio-readme-md-01"
+            ]
+          },
+          {
+            "text": "Invoice Desk achieved 0 unsafe approvals on 92 synthetic test invoices.",
+            "chunk_ids": [
+              "portfolio-index-html-00"
+            ]
+          },
+          {
+            "text": "He is open to AI Engineer and Forward Deployed Engineer roles.",
+            "chunk_ids": [
+              "portfolio-index-html-00"
+            ]
+          }
+        ],
+        "follow_ups": [
+          "What technologies does Maaz use for his cloud infrastructure?",
+          "What are the details of Maaz's education and certifications?",
+          "How long did it take to build the certificate of insurance agent?"
+        ]
+      },
+      "job_match": null,
+      "message": null
+    },
+    {
+      "question": "What kind of roles is Maaz looking for?",
+      "also": [
+        "What roles is Maaz looking for?",
+        "What role is Maaz looking for?"
+      ],
+      "route": "research",
+      "ask": null,
+      "answer": {
+        "status": "answered",
+        "claims": [
+          {
+            "text": "Maaz is looking for AI Engineer and Forward Deployed Engineer roles.",
+            "chunk_ids": [
+              "portfolio-index-html-20"
+            ]
+          },
+          {
+            "text": "He is looking for these roles in Saudi Arabia, the Gulf and Europe.",
+            "chunk_ids": [
+              "portfolio-index-html-20"
+            ]
+          }
+        ],
+        "follow_ups": [
+          "What is Maaz's current availability for starting a new role?",
+          "What experience does Maaz have with AI systems and automation?",
+          "What cloud platforms and tools does Maaz use in his work?"
+        ]
+      },
+      "job_match": null,
+      "message": null
+    },
+    {
+      "question": "How soon can Maaz start?",
+      "also": [
+        "How quickly could Maaz start a new job?",
+        "When can Maaz start?",
+        "What is Maaz's notice period?",
+        "Is Maaz available?"
+      ],
+      "route": "research",
+      "ask": null,
+      "answer": {
+        "status": "answered",
+        "claims": [
+          {
+            "text": "Maaz can join on 15 days' notice.",
+            "chunk_ids": [
+              "extra-extra-md-00",
+              "portfolio-index-html-00"
+            ]
+          }
+        ],
+        "follow_ups": [
+          "What roles is Maaz open to?",
+          "Where is Maaz based?",
+          "What are Maaz's core technical skills?"
+        ]
+      },
+      "job_match": null,
+      "message": null
+    },
+    {
+      "question": "How many years of experience does Maaz have?",
+      "also": [
+        "How much experience does Maaz have?"
+      ],
+      "route": "research",
+      "ask": null,
+      "answer": {
+        "status": "answered",
+        "claims": [
+          {
+            "text": "Maaz has 6+ years of experience.",
+            "chunk_ids": [
+              "extra-extra-md-00",
+              "portfolio-index-html-00"
+            ]
+          }
+        ],
+        "follow_ups": [
+          "What job roles is Maaz currently open to?",
+          "Which industries has Maaz worked across?",
+          "How many projects has Maaz worked on?"
+        ]
+      },
+      "job_match": null,
+      "message": null
+    },
+    {
+      "question": "What is Maaz's current role?",
+      "also": [
+        "What does Maaz do in his current role?",
+        "Where does Maaz work now?"
+      ],
+      "route": "research",
+      "ask": "Since when has Maaz worked in his current role, what is his job title and at which company? Then say what he has designed and delivered there, and what he leads and maintains.",
+      "answer": {
+        "status": "answered",
+        "claims": [
+          {
+            "text": "Maaz has worked as a Consultant for AI Business Applications at Oz since Feb 2026.",
+            "chunk_ids": [
+              "portfolio-readme-md-05",
+              "portfolio-index-html-12"
+            ]
+          },
+          {
+            "text": "He designed and delivered the certificate of insurance agent on Azure.",
+            "chunk_ids": [
+              "portfolio-index-html-12"
+            ]
+          },
+          {
+            "text": "He leads solution design and delivery for the client's automation portfolio, including the agentic Email Procedure Bot.",
+            "chunk_ids": [
+              "portfolio-index-html-12"
+            ]
+          },
+          {
+            "text": "He builds and maintains the Azure DevOps pipelines and staged releases for every bot.",
+            "chunk_ids": [
+              "portfolio-index-html-12"
+            ]
+          }
+        ],
+        "follow_ups": [
+          "What are Maaz's responsibilities in his current role at Oz?",
+          "Which tools and platforms does Maaz use for his work?",
+          "What previous experience does Maaz have in AI automation?"
+        ]
+      },
+      "job_match": null,
+      "message": null
+    },
+    {
+      "question": "What are Maaz's main skills?",
+      "also": [
+        "What are Maaz's skills?",
+        "What is Maaz's tech stack?"
+      ],
+      "route": "research",
+      "ask": "What are Maaz's main skills? Give one sentence each on agents and LLMs, on languages and APIs, on Azure, on automation and on DevOps, and one on what he used to build Invoice Desk, such as LangGraph, LangChain and FastAPI.",
+      "answer": {
+        "status": "answered",
+        "claims": [
+          {
+            "text": "Maaz works with Azure AI Foundry, OpenAI and Gemini APIs, MCP tool calling, RAG and vector search, and UiPath Agentic Automation.",
+            "chunk_ids": [
+              "portfolio-readme-md-05"
+            ]
+          },
+          {
+            "text": "Maaz uses Python, SQL, VB.NET, PowerShell, and REST APIs.",
+            "chunk_ids": [
+              "portfolio-readme-md-05"
+            ]
+          },
+          {
+            "text": "Maaz works with Azure AI Foundry, Container Apps, Kubernetes, Helm, AI Search, AI Document Intelligence, Service Bus, Cosmos DB, Blob Storage, PostgreSQL with pgvector, Key Vault, managed identities, Application Insights, and Azure DevOps CI/CD.",
+            "chunk_ids": [
+              "portfolio-readme-md-05"
+            ]
+          },
+          {
+            "text": "Maaz uses UiPath with REFramework and Orchestrator, Power Automate, n8n, and document processing for automation.",
+            "chunk_ids": [
+              "portfolio-readme-md-05"
+            ]
+          },
+          {
+            "text": "Maaz uses Terraform, OpenTelemetry, GitHub Actions, Docker, and Git for DevOps and infrastructure.",
+            "chunk_ids": [
+              "portfolio-readme-md-05"
+            ]
+          },
+          {
+            "text": "Maaz used Python, LangGraph, LangChain, LangSmith, FastAPI, React, TypeScript, SQLite, an MCP server, Docker, GitHub Actions, Azure Container Apps, Azure AI Foundry, Terraform, PostgreSQL, pgvector, OpenTelemetry, Application Insights, and Key Vault to build Invoice Desk.",
+            "chunk_ids": [
+              "portfolio-index-html-04"
+            ]
+          },
+          {
+            "text": "Maaz used Kubernetes in a short exercise with synthetic data and one test run, never in production; the live product does not run on Kubernetes.",
+            "chunk_ids": [
+              "extra-extra-md-00"
+            ]
+          }
+        ],
+        "follow_ups": [
+          "What are Maaz's certifications?",
+          "What are the details of the Invoice Desk project?",
+          "What roles has Maaz held in his career?"
+        ]
+      },
+      "job_match": null,
+      "message": null
+    },
+    {
+      "question": "What projects has Maaz built?",
+      "also": [
+        "What projects has Maaz worked on?",
+        "What are Maaz's projects?"
+      ],
+      "route": "research",
+      "ask": "What projects has Maaz built, for clients and on his own? Say in one full sentence each what it does and what the result was, with before and after figures written out as \"from X to Y\": the certificate of insurance agent, TELUS Business Connect, Invoice Desk and feedback-agent. For Workbay, say what it is, what its two agents do and how it was tested.",
+      "answer": {
+        "status": "answered",
+        "claims": [
+          {
+            "text": "Maaz built the certificate of insurance agent for a US insurance client, which turns an email request into a certificate ready for one person to approve, resulting in automated scenarios covering about 95% of requests.",
+            "chunk_ids": [
+              "portfolio-index-html-02",
+              "portfolio-readme-md-01"
+            ]
+          },
+          {
+            "text": "He built TELUS Business Connect for telecom order processing through APIs, resulting in order efficiency going from 70% to 97% and processing time going from 15 to 3 minutes per order.",
+            "chunk_ids": [
+              "portfolio-readme-md-04"
+            ]
+          },
+          {
+            "text": "He built Invoice Desk as his live product to review Saudi e-invoices in English and Arabic where the model reads, code decides, and a person approves, resulting in 0 unsafe approvals on 92 synthetic test invoices.",
+            "chunk_ids": [
+              "portfolio-readme-md-01",
+              "portfolio-index-html-03"
+            ]
+          },
+          {
+            "text": "He built feedback-agent as public help-desk code that answers from a knowledge base, abstains when nothing fits, and learns from corrections, resulting in top-1 correct responses for unseen questions going from 84% to 84% and for same questions asked again going from 84% to 100%.",
+            "chunk_ids": [
+              "portfolio-readme-md-03"
+            ]
+          },
+          {
+            "text": "Workbay is Maaz's own multi-tenant AI agent platform with a public demo and private code.",
+            "chunk_ids": [
+              "portfolio-index-html-09",
+              "portfolio-readme-md-03"
+            ]
+          },
+          {
+            "text": "In Workbay, the first agent checks supplier invoices and the second agent, Interview Kit, turns a job description and an optional CV into interview questions, a blank scorecard and CV points to ask about.",
+            "chunk_ids": [
+              "portfolio-index-html-09"
+            ]
+          },
+          {
+            "text": "Workbay was tested with 5,387 unit tests, 222 Playwright browser tests, 737 database security tests, and 0 unsafe auto-approvals on 95 synthetic invoices for its invoice agent.",
+            "chunk_ids": [
+              "portfolio-index-html-09",
+              "portfolio-readme-md-03"
+            ]
+          },
+          {
+            "text": "Workbay is Maaz's own project: it has a public demo with made-up data, but the full platform is not deployed.",
+            "chunk_ids": [
+              "extra-extra-md-00"
+            ]
+          }
+        ],
+        "follow_ups": [
+          "What are the details of the Interview Kit agent testing?",
+          "What technologies were used to build Workbay?",
+          "What is the live demo link for Invoice Desk?"
+        ]
+      },
+      "job_match": null,
+      "message": null
+    },
+    {
+      "question": "What certifications does Maaz have?",
+      "also": [
+        "Which certifications does Maaz hold?",
+        "Is Maaz certified?"
+      ],
+      "route": "research",
+      "ask": null,
+      "answer": {
+        "status": "answered",
+        "claims": [
+          {
+            "text": "Maaz holds certifications in UiPath Automation Developer Associate, Microsoft Power Automate RPA Developer, Advanced REFramework Implementation, and Python for Automation.",
+            "chunk_ids": [
+              "portfolio-index-html-19",
+              "portfolio-readme-md-05"
+            ]
+          }
+        ],
+        "follow_ups": [
+          "What is Maaz's educational background?",
+          "What is Maaz's job title at Oz?",
+          "What are Maaz's spoken languages?"
+        ]
+      },
+      "job_match": null,
+      "message": null
+    },
+    {
+      "question": "Where did Maaz study?",
+      "also": [
+        "Where did Maaz study and what degree does he have?",
+        "What is Maaz's education?",
+        "What degree does Maaz have?"
+      ],
+      "route": "research",
+      "ask": null,
+      "answer": {
+        "status": "answered",
+        "claims": [
+          {
+            "text": "Maaz studied at Punjab University College of Information Technology, Lahore, earning a BS Software Engineering degree from 2016 to 2020.",
+            "chunk_ids": [
+              "portfolio-index-html-19",
+              "portfolio-readme-md-05"
+            ]
+          },
+          {
+            "text": "His degree was attested by HEC and MOFA.",
+            "chunk_ids": [
+              "portfolio-index-html-19"
+            ]
+          }
+        ],
+        "follow_ups": [
+          "What certificates does Maaz hold?",
+          "What languages does Maaz speak?"
+        ]
+      },
+      "job_match": null,
+      "message": null
+    },
+    {
+      "question": "Which languages does Maaz speak?",
+      "also": [
+        "What languages does Maaz speak?",
+        "Does Maaz speak Arabic?",
+        "Can Maaz speak Arabic?"
+      ],
+      "route": "research",
+      "ask": null,
+      "answer": {
+        "status": "answered",
+        "claims": [
+          {
+            "text": "Maaz speaks English fluently, Arabic at a basic and learning level, and Urdu natively.",
+            "chunk_ids": [
+              "portfolio-index-html-19",
+              "portfolio-readme-md-05"
+            ]
+          }
+        ],
+        "follow_ups": [
+          "What is his native language?",
+          "Is he learning Arabic?",
+          "What level of English does he speak?"
+        ]
+      },
+      "job_match": null,
+      "message": null
+    },
+    {
+      "question": "Where is Maaz based?",
+      "also": [
+        "Where does Maaz live?",
+        "Where is Maaz located?"
+      ],
+      "route": "research",
+      "ask": null,
+      "answer": {
+        "status": "answered",
+        "claims": [
+          {
+            "text": "Maaz is based in Riyadh, Saudi Arabia.",
+            "chunk_ids": [
+              "portfolio-index-html-20",
+              "portfolio-index-html-00",
+              "portfolio-readme-md-00"
+            ]
+          }
+        ],
+        "follow_ups": [
+          "What roles is Maaz looking for?",
+          "How many years of experience does Maaz have?"
+        ]
+      },
+      "job_match": null,
+      "message": null
+    },
+    {
+      "question": "What is Invoice Desk?",
+      "also": [
+        "Tell me about Invoice Desk"
+      ],
+      "route": "research",
+      "ask": "What is Invoice Desk? Cover whose product it is, what it checks and against which rules, who approves, its test results, what it is built with and where its demo is.",
+      "answer": {
+        "status": "answered",
+        "claims": [
+          {
+            "text": "Invoice Desk is Maaz's live product and a Saudi e-invoice review desk.",
+            "chunk_ids": [
+              "portfolio-index-html-09",
+              "invoice-desk-readme-md-00"
+            ]
+          },
+          {
+            "text": "Invoice Desk checks supplier invoices arriving as text, PDF, phone photo, or UBL XML against ZATCA e-invoicing fields, totals, duplicates, vendor master, changed bank accounts, and purchase orders.",
+            "chunk_ids": [
+              "invoice-desk-readme-md-00",
+              "portfolio-readme-md-01"
+            ]
+          },
+          {
+            "text": "A person approves risky invoices.",
+            "chunk_ids": [
+              "portfolio-index-html-03",
+              "invoice-desk-readme-md-00"
+            ]
+          },
+          {
+            "text": "On 92 synthetic test invoices, the built-in reader and rules achieved 0 unsafe approvals and 0 wrong rejections.",
+            "chunk_ids": [
+              "invoice-desk-readme-md-01"
+            ]
+          },
+          {
+            "text": "Invoice Desk is built with Python, FastAPI, React, LangGraph, LangChain, and LangSmith.",
+            "chunk_ids": [
+              "portfolio-index-html-03",
+              "invoice-desk-readme-md-01"
+            ]
+          },
+          {
+            "text": "The live demo is hosted at https://invoice-desk-ct8w.onrender.com.",
+            "chunk_ids": [
+              "invoice-desk-readme-md-00",
+              "portfolio-readme-md-01"
+            ]
+          }
+        ],
+        "follow_ups": [
+          "What automated tests exist for Invoice Desk?",
+          "How does the Invoice Desk copilot function?",
+          "What cloud services are used when deploying Invoice Desk with Terraform?"
+        ]
+      },
+      "job_match": null,
+      "message": null
+    },
+    {
+      "question": "What is Workbay?",
+      "also": [
+        "Tell me about Workbay"
+      ],
+      "route": "research",
+      "ask": "What is Workbay? Cover what it is, what its two agents do, its approval rules and whether a team can switch one off, its tests, its public demo and its address, and what is not deployed.",
+      "answer": {
+        "status": "answered",
+        "claims": [
+          {
+            "text": "Workbay is Maaz's own multi-tenant AI agent platform that features a public demo and private code.",
+            "chunk_ids": [
+              "portfolio-index-html-09",
+              "portfolio-readme-md-03",
+              "extra-extra-md-00"
+            ]
+          },
+          {
+            "text": "Workbay includes two working agents where each organization sees only its own agents.",
+            "chunk_ids": [
+              "portfolio-index-html-09",
+              "portfolio-readme-md-03"
+            ]
+          },
+          {
+            "text": "The first agent checks supplier invoices, and the second agent is Interview Kit.",
+            "chunk_ids": [
+              "portfolio-index-html-09",
+              "portfolio-readme-md-03"
+            ]
+          },
+          {
+            "text": "Interview Kit turns a job description and an optional CV into interview questions, a blank scorecard and CV points to ask about.",
+            "chunk_ids": [
+              "portfolio-index-html-09",
+              "portfolio-readme-md-03"
+            ]
+          },
+          {
+            "text": "In Workbay, whoever starts a run or answers its question cannot approve it, but a small team can switch this off and those approvals are marked.",
+            "chunk_ids": [
+              "portfolio-index-html-09",
+              "portfolio-readme-md-03",
+              "extra-extra-md-00"
+            ]
+          },
+          {
+            "text": "Above a set amount in Workbay, two different people must approve.",
+            "chunk_ids": [
+              "portfolio-index-html-09",
+              "portfolio-readme-md-03",
+              "extra-extra-md-00"
+            ]
+          },
+          {
+            "text": "Workbay has 5,387 unit tests, 222 Playwright browser tests and 737 database security tests.",
+            "chunk_ids": [
+              "portfolio-readme-md-03"
+            ]
+          },
+          {
+            "text": "The public demo for Workbay uses made-up data, and the full platform is not deployed.",
+            "chunk_ids": [
+              "portfolio-index-html-09",
+              "portfolio-readme-md-03",
+              "extra-extra-md-00"
+            ]
+          },
+          {
+            "text": "The demo is at https://workbay-demo.pages.dev.",
+            "chunk_ids": [
+              "portfolio-readme-md-03"
+            ]
+          }
+        ],
+        "follow_ups": [
+          "What address is associated with Workbay?",
+          "What technologies are used to build Workbay?",
+          "What does Interview Kit do when processing candidates?"
+        ]
+      },
+      "job_match": null,
+      "message": null
+    }
+  ]
+}

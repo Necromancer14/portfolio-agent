@@ -36,6 +36,7 @@ from app.agents.research import (
     answered_by,
     history_messages,
 )
+from app.agents.saved import SavedAnswer, SavedAnswers
 from app.budget import BudgetExceeded, BudgetLike
 from app.graph.state import RunState, last_turns
 from app.retrieval.names import Names
@@ -222,9 +223,20 @@ class Deps:
     cache: AnswerCache | None = None
     index_version: str = ""
     names: Names = NO_NAMES  # names in the index, to tell what a question is about
+    saved: SavedAnswers = field(default_factory=SavedAnswers)  # answered ahead of time
     budget: BudgetLike | None = None
     tools: Mapping[str, BaseTool] = field(default_factory=dict)  # implementations by name
     max_tool_calls: int = 3
+
+
+def saved_reply(saved: SavedAnswer) -> RunState:
+    """What a specialist returns for a saved answer: no search, no model call, no budget."""
+    return {
+        "answer": saved.answer,
+        "job_match": saved.job_match,
+        "message": saved.message,
+        "trace": [TraceEvent("cache", {"hit": True, "saved": True})],
+    }
 
 
 def budget_event() -> TraceEvent:
@@ -294,6 +306,9 @@ def _research_graph(
     )
 
     def answer(state: RunState) -> RunState:
+        saved = deps.saved.get(state["question"], follow_up=bool(state.get("history")))
+        if saved is not None and saved.route == "research":
+            return saved_reply(saved)
         try:
             reply = agent.ask(state["question"], last_turns(state.get("history", [])))
         except BudgetExceeded:
@@ -321,6 +336,9 @@ def _jobmatch_graph(
     )
 
     def match(state: RunState) -> RunState:
+        saved = deps.saved.get(state["question"], follow_up=bool(state.get("history")))
+        if saved is not None and saved.route == "jobmatch":
+            return saved_reply(saved)
         try:
             reply = agent.run(state["question"])
         except BudgetExceeded:

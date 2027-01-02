@@ -109,8 +109,8 @@ class RouteDecision:
 
 
 def make_router(config: AgentsConfig, deps: Deps) -> Callable[[str, History], RouteDecision]:
-    """Rules first; one short model call only when no rule matches. Budget is checked before
-    the call and charged after it."""
+    """Saved questions first, then rules; one short model call only when neither matches.
+    Budget is checked before the call and charged after it."""
     routes = config.routes
     system = router_prompt(config)
     router = (
@@ -120,7 +120,11 @@ def make_router(config: AgentsConfig, deps: Deps) -> Callable[[str, History], Ro
     )
 
     def decide(question: str, history: History) -> RouteDecision:
-        by_rule = match_rule(question, config.rules)
+        saved = deps.saved.get(question, follow_up=bool(history))
+        if saved is not None and saved.route in config.agents:
+            by_rule: str | None = saved.route
+        else:
+            by_rule = match_rule(question, config.rules)
         if by_rule is not None:
             event = TraceEvent("route", {"route": by_rule, "route_by": "rule"})
             return RouteDecision(by_rule, "rule", [event])

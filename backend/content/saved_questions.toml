@@ -1,0 +1,129 @@
+# Questions answered ahead of time, so a visitor who asks one needs no AI call.
+# After a change here, in the index or in the prompts: python -m app.save_answers (add --fresh
+# after a prompt change), then commit saved_answers.json.
+#
+# Matched on the whole question, ignoring case, spacing and end punctuation, with "he" and "his"
+# read as Maaz. `also` lists other wordings. Every other question is answered live.
+#
+# `ask` (research only) is the fuller question the agent gets instead when the answer is made.
+# Visitors never see it and it is not matched. It names topics, never facts. A changed `ask` is
+# asked again on the next run.
+
+# ---- the page's quick questions and sample job (frontend/lib/site.ts: keep the same text)
+
+[[question]]
+question = "What did Maaz build at TELUS?"
+also = ["What did Maaz do at TELUS?"]
+
+[[question]]
+question = "What has Maaz put into production on Azure?"
+ask = """
+What has Maaz put into production on Azure? Say which agent it is, for which kind of client, \
+the Azure services it runs on, how long it took and its results. Then say how his own Invoice \
+Desk was deployed to Azure and how that differs from its public demo."""
+also = ["What has Maaz built on Azure?"]
+
+[[question]]
+question = "How does Maaz keep AI agents under control?"
+ask = """
+How does Maaz keep AI agents under control? First say in one full sentence how he splits the \
+work between the model, code and people. Then cover who approves in his production certificate \
+of insurance agent and how its steps are logged. Then cover Workbay: who may approve, when a \
+second person is needed and whether a team can switch a rule off."""
+
+[[question]]
+route = "jobmatch"
+question = """
+AI Engineer, Agentic Systems
+
+Requirements:
+- 4+ years in software or automation
+- Hands-on LangGraph
+- Azure AI Foundry in production
+- Strong Python
+- Arabic and English
+- Production voice agents"""
+
+# ---- what recruiters ask first
+
+[[question]]
+question = "Who is Maaz?"
+ask = """
+Who is Maaz? Cover his job title, where he is based, his current job and company, his years of \
+experience, his main results, and the roles he is open to."""
+also = ["Tell me about Maaz", "What does Maaz do?"]
+
+[[question]]
+question = "What kind of roles is Maaz looking for?"
+also = ["What roles is Maaz looking for?", "What role is Maaz looking for?"]
+
+[[question]]
+question = "How soon can Maaz start?"
+also = [
+  "How quickly could Maaz start a new job?",
+  "When can Maaz start?",
+  "What is Maaz's notice period?",
+  "Is Maaz available?",
+]
+
+[[question]]
+question = "How many years of experience does Maaz have?"
+also = ["How much experience does Maaz have?"]
+
+[[question]]
+question = "What is Maaz's current role?"
+ask = """
+Since when has Maaz worked in his current role, what is his job title and at which company? Then \
+say what he has designed and delivered there, and what he leads and maintains."""
+also = ["What does Maaz do in his current role?", "Where does Maaz work now?"]
+
+[[question]]
+question = "What are Maaz's main skills?"
+ask = """
+What are Maaz's main skills? Give one sentence each on agents and LLMs, on languages and APIs, \
+on Azure, on automation and on DevOps, and one on what he used to build Invoice Desk, such as \
+LangGraph, LangChain and FastAPI."""
+also = ["What are Maaz's skills?", "What is Maaz's tech stack?"]
+
+[[question]]
+question = "What projects has Maaz built?"
+ask = """
+What projects has Maaz built, for clients and on his own? Say in one full sentence each what it \
+does and what the result was, with before and after figures written out as "from X to Y": the \
+certificate of insurance agent, TELUS Business Connect, Invoice Desk and feedback-agent. For \
+Workbay, say what it is, what its two agents do and how it was tested."""
+also = ["What projects has Maaz worked on?", "What are Maaz's projects?"]
+
+[[question]]
+question = "What certifications does Maaz have?"
+also = ["Which certifications does Maaz hold?", "Is Maaz certified?"]
+
+[[question]]
+question = "Where did Maaz study?"
+also = [
+  "Where did Maaz study and what degree does he have?",
+  "What is Maaz's education?",
+  "What degree does Maaz have?",
+]
+
+[[question]]
+question = "Which languages does Maaz speak?"
+also = ["What languages does Maaz speak?", "Does Maaz speak Arabic?", "Can Maaz speak Arabic?"]
+
+[[question]]
+question = "Where is Maaz based?"
+also = ["Where does Maaz live?", "Where is Maaz located?"]
+
+[[question]]
+question = "What is Invoice Desk?"
+ask = """
+What is Invoice Desk? Cover whose product it is, what it checks and against which rules, who \
+approves, its test results, what it is built with and where its demo is."""
+also = ["Tell me about Invoice Desk"]
+
+[[question]]
+question = "What is Workbay?"
+ask = """
+What is Workbay? Cover what it is, what its two agents do, its approval rules and whether a team \
+can switch one off, its tests, its public demo and its address, and what is not deployed."""
+also = ["Tell me about Workbay"]

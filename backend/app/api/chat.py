@@ -214,6 +214,7 @@ def run_chat(
         if node == "route":
             route = update["route"]
             route_trace = list(update["trace"])
+            message = update.get("message")  # over budget: no specialist runs
             yield RouteEvent(route=route or "budget", by=update["route_by"])
             for ev in route_trace:
                 if (step := step_for(ev)) is not None:
