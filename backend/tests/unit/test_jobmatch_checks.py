@@ -37,7 +37,7 @@ def run(skills: Skills, req: str, level: str = "missing", claim: str | list[str]
     return JobMatchAgent(MapRetriever({req: [source]}), model, skills=skills).run("jd").result
 
 
-@pytest.mark.parametrize("req", ["RAG and vector search.", "Strong Python skills.",
+@pytest.mark.parametrize("req", ["RAG and vector search.", "Strong SQL skills.",
                                  "Knowledge of Terraform.", "Docker or Podman",
                                  "Experience with RAG.", "Experience with Docker."])
 def test_a_listed_skill_is_partial_and_cites_the_skills_section(skills: Skills, req: str) -> None:
@@ -50,7 +50,7 @@ def test_a_listed_skill_is_partial_and_cites_the_skills_section(skills: Skills, 
 
 
 @pytest.mark.parametrize("req", [
-    "Hands-on experience with RAG.", "Proven experience with Python.", "Python experience.",
+    "Hands-on experience with RAG.", "Proven experience with SQL.", "SQL experience.",
     "Strong experience with Docker.", "Extensive experience with SQL.",
     "Experience building RAG systems.", "Experience with RAG in production.",
     "Experience with Kubernetes.", "Experience with voice agents in Python.",
@@ -192,3 +192,45 @@ def test_short_or_undated_roles_do_not_count(skills: Skills) -> None:
             "| Nov 2022 to Nov 2026 | Consultant | Oz |\n| Nov 2026 to present | RPA Lead | Oz |")
     (row,) = run(skills, "3+ years of RPA", "close", NOT_STATED, chunk("c-jobs", jobs)).matches
     assert row.verdict == "partial"
+
+
+PYTHON = "Maaz used Python in Invoice Desk."
+LISTED = "Maaz lists Python among the tools he works with."
+
+
+@pytest.mark.parametrize("req", ["Strong Python", "Strong Python skills.", "Python",
+                                 "Proven hands-on experience with Python."])
+@pytest.mark.parametrize(("level", "claim"), [("close", LISTED), ("missing", "")])
+def test_python_alone_is_strong_with_invoice_desk(
+    skills: Skills, req: str, level: str, claim: str
+) -> None:
+    (row,) = run(skills, req, level, claim, history()).matches
+    assert row.verdict == "strong" and row.evidence[0].text == PYTHON
+    assert not any("Workbay" in c.text for c in row.evidence)
+
+
+@pytest.mark.parametrize("req", ["Expert Python", "5+ years of Python", "Python and Django",
+                                 "Python in production", "Clean, testable Python code"])
+def test_more_than_python_is_left_to_the_judge(skills: Skills, req: str) -> None:
+    (row,) = run(skills, req, "close", LISTED, history()).matches
+    assert row.verdict == "partial" and row.evidence[0].text != PYTHON
+
+
+@pytest.mark.parametrize(("text", "kept"), [
+    ("Maaz worked with UiPath and SQL across his roles from November 2020 to February 2026.",
+     False),
+    ("He has used UiPath since 2020.", False),
+    ("He has used UiPath since 2024.", True),
+    ("He held RPA roles from November 2020 to February 2026.", True),
+    ("He held RPA roles from November 2020; he works with UiPath.", True),
+])
+def test_job_dates_are_not_dates_of_a_skill(skills: Skills, text: str, kept: bool) -> None:
+    source = {"jobs": f"{history().text}\nHe has used UiPath since 2024."}
+    assert bool(check_years([Claim(text=text, chunk_ids=["jobs"])], source, skills).kept) == kept
+
+
+def test_years_with_a_tool_show_where_he_used_it(skills: Skills) -> None:
+    said = "Maaz worked with UiPath and SQL across his roles from November 2020 to February 2026."
+    (row,) = run(skills, "4+ years of UiPath and SQL", "close", said, history()).matches
+    assert row.verdict == "partial" and "2020" not in row.evidence[0].text
+    assert row.evidence[0].text.startswith("Maaz used UiPath in ")

@@ -411,6 +411,8 @@ def check_skills[C: ClaimLike](
     return CheckResult(kept, dropped)
 
 
+# "from November 2020 to February 2026", "since 2020": says how long, like a number of years
+_SPAN = _re(r"\b(?:since|from|between)\s+(?:[a-z]{3,9}\.?,?\s+)?((?:19|20)\d\d)\b")
 _AI_AGENTS = _re(r"\bagents?\b")
 _SENTENCES = re.compile(r"(?<=[.!?])\s+|\n")
 
@@ -420,7 +422,8 @@ def check_years[C: ClaimLike](
 ) -> CheckResult[C]:
     """Drop a claim that joins a number of years to a skill or to AI agents in one clause, unless
     one sentence of its chunks joins both. Live, "six years of experience building AI agents on
-    Azure" cited "For six years I have ... Today that means agents"."""
+    Azure" cited "For six years I have ... Today that means agents". The same for a skill and the
+    dates of his jobs: "worked with UiPath and SQL from November 2020"."""
     def topics(text: str) -> set[str]:
         return skills.skills_in(text) | ({"AI agents"} if _AI_AGENTS.search(text) else set())
 
@@ -435,6 +438,13 @@ def check_years[C: ClaimLike](
             for n in _numbers(clause) if n.key[-1] == "year"
             for topic in sorted(topics(clause))
             if not any(_grounded(n, _numbers(s)) and topic in topics(s) for s in sources)
+        ]
+        wrong += [
+            f"{year} for {skill}"
+            for clause in _NEW_CLAUSE.split(claim.text)
+            for year in _SPAN.findall(clause)
+            for skill in sorted(skills.skills_in(clause))
+            if not any(year in s and skill in skills.skills_in(s) for s in sources)
         ]
         if wrong:
             dropped.append(Dropped(claim, "years not stated for it: " + ", ".join(wrong)))

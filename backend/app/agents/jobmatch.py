@@ -118,6 +118,11 @@ _YEARS_WORDS = frozenset(
     "automations development".split()
 )
 _OTHER_FIELDS = frozenset("software engineering it ai technology consulting".split())
+# Python and words that ask for no more than the skill: his live product is written in it.
+_PYTHON_WORDS = frozenset(
+    "strong solid good excellent proven hands on proficiency proficient knowledge experience "
+    "skill skills programming coding in with of the and a python".split()
+)
 _DENIAL = re.compile(r"\b(?:not|no|never|without|gaps?)\b", re.IGNORECASE)
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 MIN_CLAIM_WORDS = 4
@@ -285,6 +290,15 @@ def _skill_source(req: str, skills: Skills) -> Claim | None:
             return Claim(text=f"Maaz lists {skill} among the tools he works with.",
                          chunk_ids=[cid])
     return None
+
+
+def _python_proof(req: str, skills: Skills) -> Claim | None:
+    """Invoice Desk, when the requirement asks for Python and nothing more. Live, the judge once
+    called "Strong Python" partial, with only the skills list as evidence."""
+    words = set(re.findall(r"[^\W_]+", req.casefold()))
+    if "python" not in words or not words <= _PYTHON_WORDS:
+        return None
+    return _skill_source(req, skills) if "Python" in skills.uses.get("invoice desk", {}) else None
 
 
 def _listed_skill(req: str, skills: Skills) -> Claim | None:
@@ -683,8 +697,10 @@ class JobMatchAgent:
                 for d in cited.dropped + linked.dropped + failed:
                     dropped.append({"text": d.claim.text, "chunk_ids": d.claim.chunk_ids,
                                     "reason": d.reason})
-                if not kept and linked.dropped and (proof := _skill_source(req, self._skills)):
-                    kept = [proof]  # he has the skill; only the project was wrong
+                if not kept and (linked.dropped or timed.dropped) and (
+                    proof := _skill_source(req, self._skills)
+                ):
+                    kept = [proof]  # he has the skill; only the project or the dates were wrong
                 if not kept and (failed := failed + linked.dropped):
                     parts = [_supported_part(d.claim, req, texts, self._skills) for d in failed]
                     kept = [p for p in parts if p is not None]
@@ -707,10 +723,10 @@ class JobMatchAgent:
                     [Claim(text=third_person(c.text), chunk_ids=c.chunk_ids) for c in kept]
                 )
             if judge is not None and verdict != "strong" and (
-                roles := _automation_years(req, texts)
+                sure := _automation_years(req, texts) or _python_proof(req, self._skills)
             ):
-                # the other claims stay, except one that says the years are missing
-                kept = [roles, *(c for c in kept if c.text != UNCHECKED_TEXT
+                # the other claims stay, except one that says something is missing
+                kept = [sure, *(c for c in kept if c.text != UNCHECKED_TEXT
                                  and not _DENIAL.search(c.text))]
                 verdict = "strong"
             if not kept and (listed := _listed_skill(req, self._skills)):
