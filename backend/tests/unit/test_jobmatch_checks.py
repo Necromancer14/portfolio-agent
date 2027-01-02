@@ -234,3 +234,15 @@ def test_years_with_a_tool_show_where_he_used_it(skills: Skills) -> None:
     (row,) = run(skills, "4+ years of UiPath and SQL", "close", said, history()).matches
     assert row.verdict == "partial" and "2020" not in row.evidence[0].text
     assert row.evidence[0].text.startswith("Maaz used UiPath in ")
+
+
+@pytest.mark.parametrize(("req", "said"), [("Strong Python", False),
+                                           ("Porting Python code to TypeScript", True)])
+def test_the_port_to_typescript_is_told_only_when_asked(
+    skills: Skills, req: str, said: bool
+) -> None:
+    ported = "His Python invoice agent was later ported to TypeScript."
+    source = chunk("c-port", f"{history().text}\n{ported}")
+    (row,) = run(skills, req, "shown", [LISTED, ported], source).matches
+    assert (ported in [c.text for c in row.evidence]) == said
+    assert LISTED in [c.text for c in row.evidence]

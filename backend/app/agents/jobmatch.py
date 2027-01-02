@@ -118,6 +118,9 @@ _YEARS_WORDS = frozenset(
     "automations development".split()
 )
 _OTHER_FIELDS = frozenset("software engineering it ai technology consulting".split())
+# True, but Maaz wants it said only when asked: his Python invoice agent was ported to TypeScript.
+_PORT = re.compile(r"\bport(?:ed|ing)\b", re.IGNORECASE)
+_PORT_ASKED = re.compile(r"\bport(?:ed|ing)?\b|\bmigrat|\btypescript\b", re.IGNORECASE)
 # Python and words that ask for no more than the skill: his live product is written in it.
 _PYTHON_WORDS = frozenset(
     "strong solid good excellent proven hands on proficiency proficient knowledge experience "
@@ -693,6 +696,8 @@ class JobMatchAgent:
                 linked = check_skills(timed.kept, self._skills, req)
                 limited = check_limits(linked.kept)
                 kept = limited.kept
+                if not _PORT_ASKED.search(req):
+                    kept = [c for c in kept if not _PORT.search(c.text)] or kept
                 failed = grounded.dropped + named.dropped + timed.dropped + limited.dropped
                 for d in cited.dropped + linked.dropped + failed:
                     dropped.append({"text": d.claim.text, "chunk_ids": d.claim.chunk_ids,
