@@ -1,6 +1,7 @@
 """Job description match (Module 4): extract requirements (call 1), retrieve per requirement
 (code), judge (call 2), then check every verdict in code. At most two model calls per run."""
 
+import calendar
 import re
 import time
 from collections.abc import Sequence
@@ -105,6 +106,18 @@ _MORE_THAN_LISTED = re.compile(
     r"|voice|speech|pii|mask(?:ing)?|machine\s+learning|ml)\b",
     re.IGNORECASE,
 )
+# A row of the work history: "| Nov 2020 to Nov 2022 | RPA Developer |"
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+_DATE = rf"(?:{'|'.join(_MONTHS)}) \d{{4}}"
+_ROLE_ROW = re.compile(rf"\| ({_DATE}) to ({_DATE}) \| ([^|]+) \|")
+_AUTOMATION = re.compile(r"\b(?:rpa|automation)\b", re.IGNORECASE)
+# The only words a requirement for years in automation may have; the second set only next to "or".
+_YEARS_WORDS = frozenset(
+    "at least minimum min of a the in with and to years year s yrs experience professional "
+    "relevant proven hands on work working rpa robotic process business workflow automation "
+    "automations development".split()
+)
+_OTHER_FIELDS = frozenset("software engineering it ai technology consulting".split())
 _DENIAL = re.compile(r"\b(?:not|no|never|without|gaps?)\b", re.IGNORECASE)
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 MIN_CLAIM_WORDS = 4
@@ -296,6 +309,39 @@ def _years_not_stated(req: str, claims: Sequence[Claim], texts: dict[str, str]) 
     lines = [ln for c in claims for i in c.chunk_ids for ln in texts.get(i, "").split("\n")
              if _YEARS.search(ln)]
     return not all(any(_has_word(ln, t) for ln in lines) for t in tools)
+
+
+def _automation_months(text: str) -> list[int]:
+    """Every month, counted from year 0, that the work history gives to a role with RPA or
+    automation in its title. A role "to present" is left out: its end is not stated."""
+    months: set[int] = set()
+    for first, last, role in _ROLE_ROW.findall(text):
+        if _AUTOMATION.search(role):
+            start, end = (int(d[-4:]) * 12 + _MONTHS.index(d[:3]) for d in (first, last))
+            months.update(range(start, end))
+    return sorted(months)
+
+
+def _automation_years(req: str, texts: dict[str, str]) -> Claim | None:
+    """The dated roles, when the requirement asks only for years in automation or RPA ("4+ years
+    in software or automation") and the roles cover them. The judge sometimes called those years
+    "not stated". A tool, a level or an industry in the requirement leaves it to the judge."""
+    options = [set(re.findall(r"[^\W\d_]+", o)) for o in re.split(r"\bor\b|/", req.casefold())]
+    numbers = [int(n) for n in re.findall(r"\d+", req)]
+    if (
+        not _YEARS.search(req) or not numbers
+        or not any(o <= _YEARS_WORDS and o & {"automation", "rpa"} for o in options)
+        or not all(o <= _YEARS_WORDS | _OTHER_FIELDS for o in options)
+    ):
+        return None
+    for cid, text in texts.items():
+        months = _automation_months(text)
+        if months and len(months) >= max(numbers) * 12:
+            first, end = (f"{calendar.month_name[m % 12 + 1]} {m // 12}"
+                          for m in (months[0], months[-1] + 1))
+            return Claim(text=f"Maaz held RPA and automation roles from {first} to {end}.",
+                         chunk_ids=[cid])
+    return None
 
 
 def _supported_part(
@@ -660,6 +706,13 @@ class JobMatchAgent:
                 kept = with_limits(
                     [Claim(text=third_person(c.text), chunk_ids=c.chunk_ids) for c in kept]
                 )
+            if judge is not None and verdict != "strong" and (
+                roles := _automation_years(req, texts)
+            ):
+                # the other claims stay, except one that says the years are missing
+                kept = [roles, *(c for c in kept if c.text != UNCHECKED_TEXT
+                                 and not _DENIAL.search(c.text))]
+                verdict = "strong"
             if not kept and (listed := _listed_skill(req, self._skills)):
                 kept, verdict, changed = [listed], "partial", True
             if kept:

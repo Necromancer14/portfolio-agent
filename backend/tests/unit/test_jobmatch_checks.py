@@ -146,3 +146,49 @@ def test_the_summary_has_the_same_rule(skills: Skills, summary: str, kept: bool)
     claim = "He built and supported automation."
     result = run(skills, "Automation work.", "shown", claim, chunk("c-work", WORK), summary)
     assert (summary in result.summary) == kept
+
+
+def history() -> Chunk:
+    con = sqlite3.connect(f"file:{INDEX.as_posix()}?mode=ro", uri=True)
+    (text,) = con.execute("select text from chunks where id = ?", [SKILLS_SECTION]).fetchone()
+    return chunk(SKILLS_SECTION, text)
+
+
+NOT_STATED = "He has held RPA roles, but the years of experience are not stated."
+ROLES = "Maaz held RPA and automation roles from November 2020 to February 2026."
+
+
+@pytest.mark.parametrize("req", [
+    "4+ years in software or automation", "At least 4 years of experience in RPA.",
+    "5+ years of RPA/automation experience", "3-5 years in business process automation",
+    "Minimum 3 years' hands-on experience with robotic process automation",
+])
+def test_dated_roles_answer_years_in_automation(skills: Skills, req: str) -> None:
+    summary = "The years of experience are not stated."
+    result = run(skills, req, "close", NOT_STATED, history(), summary)
+    (row,) = result.matches
+    assert (row.verdict, [c.text for c in row.evidence]) == ("strong", [ROLES])
+    assert row.evidence[0].chunk_ids == [SKILLS_SECTION]
+    assert check_numbers(row.evidence, {SKILLS_SECTION: history().text}).kept
+    assert "not stated" not in result.summary
+
+
+@pytest.mark.parametrize("req", [
+    "6+ years of automation", "3-6 years in RPA", "4+ years of UiPath and SQL",
+    "4+ years in automation with UiPath", "4+ years in RPA or automation using Python",
+    "4+ years in test automation", "4+ years of software engineering",
+    "4+ years in software and automation", "4+ years of AI automation",
+    "4+ years of RPA in banking", "4+ years leading automation teams",
+    "4+ years of production automation", "5+ years of experience, 2 in Kubernetes",
+])
+def test_other_years_are_left_to_the_judge(skills: Skills, req: str) -> None:
+    (row,) = run(skills, req, "close", NOT_STATED, history()).matches
+    assert row.verdict == "partial"
+    assert ROLES not in [c.text for c in row.evidence]
+
+
+def test_short_or_undated_roles_do_not_count(skills: Skills) -> None:
+    jobs = ("| Nov 2020 to Nov 2022 | RPA Developer | Oz |\n"
+            "| Nov 2022 to Nov 2026 | Consultant | Oz |\n| Nov 2026 to present | RPA Lead | Oz |")
+    (row,) = run(skills, "3+ years of RPA", "close", NOT_STATED, chunk("c-jobs", jobs)).matches
+    assert row.verdict == "partial"
